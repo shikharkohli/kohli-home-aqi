@@ -91,7 +91,7 @@
   #include <WiFi.h>
   #include <HTTPClient.h>
   #include <ArduinoJson.h>   // v7 API: JsonDocument (no size template)
-  #include <esp_task_wdt.h>
+  #include <freertos/queue.h>
 #endif
 
 // ─── Protocol ────────────────────────────────────────────────────────────────
@@ -115,13 +115,15 @@ static constexpr uint32_t CONFIG_POLL_INTERVAL_MS = 60000UL;
 // reconnect first, then explicitly rejoin the configured network.
 static constexpr uint32_t WIFI_CONNECT_TIMEOUT_MS = 15000UL;
 static constexpr uint8_t  WIFI_CONNECT_ATTEMPTS   = 3;
-// Bound a stalled TLS/HTTP operation so the loop keeps running and the
-// watchdog can reset a wedged network stack instead of leaving uploads silent.
+// HTTPClient is synchronous.  Its timeout does not cover every Wi-Fi/TLS
+// failure path, so uploads run in a worker task rather than in loop().
 static constexpr uint16_t HTTP_CONNECT_TIMEOUT_MS  = 10000;
 static constexpr uint16_t HTTP_RESPONSE_TIMEOUT_MS = 15000;
-static constexpr uint8_t  MAX_CONSECUTIVE_POST_FAILURES = 5;
-// A UART frame timeout leaves the main loop alive, so the loop watchdog will
-// not help. Recover the sensor itself after a few consecutive bad reads.
+// Keep only the most recent unsent reading.  A disconnected network must not
+// grow memory use or prevent the sensor loop from taking new samples.
+static constexpr uint8_t  UPLOAD_QUEUE_LENGTH = 1;
+static constexpr uint16_t UPLOAD_TASK_STACK_WORDS = 6144;
+// Recover the sensor itself after a few consecutive bad reads.
 static constexpr uint8_t  MAX_CONSECUTIVE_PMS_FAILURES = 3;
 static constexpr uint8_t  MAX_PMS_RESET_ATTEMPTS = 3;
 static constexpr uint16_t PMS_RESET_PULSE_MS = 200;
@@ -129,20 +131,14 @@ static constexpr uint16_t PMS_RESET_PULSE_MS = 200;
 // below can resynchronize on the next 0x42 0x4D frame header.
 static constexpr uint16_t PMS_DRAIN_MAX_BYTES = 256;
 static constexpr uint16_t PMS_DRAIN_MAX_MS = 25;
-// Deep-sleep mode can include two bounded connection attempts and a retry delay.
-static constexpr uint32_t LOOP_WATCHDOG_TIMEOUT_SEC = 180;
-// A separate supervisor catches paths that do not return to loop(), where the
-// Arduino loop watchdog would otherwise be unable to observe progress.
-static constexpr uint32_t SUPERVISOR_CHECK_INTERVAL_MS = 5000;
-static constexpr uint32_t SUPERVISOR_STALL_TIMEOUT_MS = 120000;
 
 // ─── Runtime state ───────────────────────────────────────────────────────────
 #if !STANDALONE_MODE
 #include <esp_sleep.h>
 
 // RTC slow RAM: survives deep sleep, cleared on power-cycle/hard reset
-RTC_DATA_ATTR static uint32_t g_intervalSec      = DEFAULT_INTERVAL_SEC;
-RTC_DATA_ATTR static bool     g_deepSleepEnabled = false;
+RTC_DATA_ATTR static volatile uint32_t g_intervalSec      = DEFAULT_INTERVAL_SEC;
+RTC_DATA_ATTR static volatile bool     g_deepSleepEnabled = false;
 RTC_DATA_ATTR static bool     g_rtcValid         = false;
 #else
 static uint32_t g_intervalSec = DEFAULT_INTERVAL_SEC;
@@ -154,7 +150,8 @@ static uint8_t  g_pmsResetAttempts = 0;
 #if !STANDALONE_MODE
 static uint32_t g_lastConfigMs = 0;
 static uint8_t  g_consecutivePostFailures = 0;
-static volatile uint32_t g_loopHeartbeat = 0;
+static QueueHandle_t g_uploadQueue = nullptr;
+static volatile bool g_configRefreshRequested = false;
 #endif
 
 // ─── Parsed sensor data ───────────────────────────────────────────────────────
@@ -307,34 +304,6 @@ static void recordPmsFrameResult(bool success) {
 // ─── WiFi / HTTP — compiled out when STANDALONE_MODE = 1 ─────────────────────
 #if !STANDALONE_MODE
 
-static void loopSupervisorTask(void *) {
-    uint32_t lastHeartbeat = g_loopHeartbeat;
-    uint32_t lastProgressMs = millis();
-
-    for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(SUPERVISOR_CHECK_INTERVAL_MS));
-        uint32_t heartbeat = g_loopHeartbeat;
-        if (heartbeat != lastHeartbeat) {
-            lastHeartbeat = heartbeat;
-            lastProgressMs = millis();
-            continue;
-        }
-        if (millis() - lastProgressMs >= SUPERVISOR_STALL_TIMEOUT_MS) {
-            // Do not depend on Serial here: a blocked serial path may be the
-            // reason that the main loop stopped making progress.
-            ESP.restart();
-        }
-    }
-}
-
-static void startLoopSupervisor() {
-    BaseType_t result = xTaskCreatePinnedToCore(
-        loopSupervisorTask, "loopSupervisor", 2048, nullptr, 1, nullptr, 0);
-    if (result != pdPASS) {
-        Serial.println("[Recovery] Failed to start loop supervisor");
-    }
-}
-
 bool wifiConnect() {
     if (WiFi.status() == WL_CONNECTED) return true;
 
@@ -463,15 +432,43 @@ static void recordPostResult(bool success) {
         return;
     }
 
-    ++g_consecutivePostFailures;
-    Serial.printf("[Recovery] consecutive upload failures: %u/%u\n",
-                  g_consecutivePostFailures, MAX_CONSECUTIVE_POST_FAILURES);
-    if (g_consecutivePostFailures >= MAX_CONSECUTIVE_POST_FAILURES) {
-        Serial.println("[Recovery] restarting ESP32 to recover network stack");
-        Serial.flush();
-        delay(100);
-        ESP.restart();
+    if (g_consecutivePostFailures < UINT8_MAX) ++g_consecutivePostFailures;
+    Serial.printf("[Recovery] consecutive upload failures: %u\n",
+                  g_consecutivePostFailures);
+    if (g_consecutivePostFailures == 1) {
+        Serial.println("[Recovery] Upload worker will retry with the next sample; ESP32 stays online");
     }
+}
+
+// HTTPClient can block in Wi-Fi/TLS code despite its configured timeouts.
+// Keep that risk isolated to this worker: loop() continues to read the PMS
+// sensor and xQueueOverwrite retains the latest reading while an upload stalls.
+static void uploadWorker(void *) {
+    PmsData data;
+    for (;;) {
+        if (g_configRefreshRequested) {
+            g_configRefreshRequested = false;
+            fetchConfig();
+        }
+        if (xQueueReceive(g_uploadQueue, &data, pdMS_TO_TICKS(250)) == pdTRUE) {
+            bool uploaded = postData(data);
+            recordPostResult(uploaded);
+        }
+    }
+}
+
+static bool enqueueUpload(const PmsData &data) {
+    if (g_uploadQueue == nullptr) return false;
+    return xQueueOverwrite(g_uploadQueue, &data) == pdPASS;
+}
+
+static bool startUploadWorker() {
+    g_uploadQueue = xQueueCreate(UPLOAD_QUEUE_LENGTH, sizeof(PmsData));
+    if (g_uploadQueue == nullptr) return false;
+
+    BaseType_t result = xTaskCreatePinnedToCore(
+        uploadWorker, "uploadWorker", UPLOAD_TASK_STACK_WORDS, nullptr, 1, nullptr, 0);
+    return result == pdPASS;
 }
 
 #endif  // !STANDALONE_MODE
@@ -520,16 +517,15 @@ void setup() {
     WiFi.mode(WIFI_STA);
     WiFi.persistent(false);  // avoid flash writes every time a router reconnect is needed
     WiFi.setAutoReconnect(true);
-    esp_err_t wdtStatus = esp_task_wdt_init(LOOP_WATCHDOG_TIMEOUT_SEC, true);
-    if (wdtStatus != ESP_OK && wdtStatus != ESP_ERR_INVALID_STATE) {
-        Serial.printf("[Recovery] Loop watchdog init failed: %d\n", wdtStatus);
-    }
-    enableLoopWDT();
-    startLoopSupervisor();
     wifiConnect();
     if (!g_rtcValid) {
         fetchConfig();
         g_rtcValid = true;  // POST /api/data responses piggyback config on success
+    }
+    if (startUploadWorker()) {
+        Serial.println("[Network] Upload worker started; sampling is independent of HTTP");
+    } else {
+        Serial.println("[Network] Upload worker failed to start; uploads disabled");
     }
     g_lastConfigMs = millis();
 #endif
@@ -562,7 +558,6 @@ void loop() {
     delay(100);
 
 #else
-    ++g_loopHeartbeat;
     uint32_t now = millis();
 
     if (useDeepSleep()) {
@@ -590,7 +585,7 @@ void loop() {
     } else {
         if (now - g_lastConfigMs >= CONFIG_POLL_INTERVAL_MS) {
             g_lastConfigMs = now;
-            fetchConfig();
+            g_configRefreshRequested = true;
         }
         if (now - g_lastSampleMs >= g_intervalSec * 1000UL) {
             Serial.printf("\n[Sample] Reading PMS%d...\n", SENSOR_MODEL);
@@ -612,14 +607,10 @@ void loop() {
                                   data.cnt_0_3um, data.cnt_0_5um, data.cnt_1_0um,
                                   data.cnt_2_5um, data.cnt_5_0um);
                 }
-                bool uploaded = postData(data);
-                recordPostResult(uploaded);
-                if (uploaded) {
-                    g_lastSampleMs = millis();
-                } else {
-                    Serial.println("[HTTP] POST failed — retrying in 30 s");
-                    g_lastSampleMs = millis() - (g_intervalSec * 1000UL) + 30000UL;
+                if (!enqueueUpload(data)) {
+                    Serial.println("[Network] Upload queue unavailable; keeping sensor loop running");
                 }
+                g_lastSampleMs = millis();
             } else {
                 recordPmsFrameResult(false);
                 Serial.println("[PMS] Read failed — retrying in 30 s");
