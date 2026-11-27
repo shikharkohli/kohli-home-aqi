@@ -11,7 +11,7 @@ a USB data cable, and a 2.4 GHz Wi-Fi network. The USB cable matters: many cheap
 cables provide power but cannot upload firmware or show serial logs.
 
 This guide assumes no prior microcontroller experience. You will first connect
-the four required wires, upload firmware through PlatformIO, then confirm a
+the sensor wires, upload firmware through PlatformIO, then confirm a
 reading in the serial monitor before leaving the device on wall power.
 
 ---
@@ -57,12 +57,27 @@ The ESP32:
 | TX  | GPIO 16 | `PMS_RX_PIN` in config.h |
 | RX  | GPIO 17 | `PMS_TX_PIN` in config.h |
 | SET | **GPIO 25** | `PMS_SET_PIN` — controls deep sleep standby |
-| RST | 3.3 V | keep HIGH |
+| RST | **GPIO 26** | `PMS_RESET_PIN` — automatic active-low sensor recovery |
+
+```
+PMS5003 / PMS7003                 ESP32
+─────────────────                 ─────
+VCC  ───────────────────────────▶ 5 V
+GND  ───────────────────────────▶ GND
+TX   ───────────────────────────▶ GPIO 16 (RX)
+RX   ───────────────────────────▶ GPIO 17 (TX)
+SET  ───────────────────────────▶ GPIO 25 (optional: deep sleep)
+RST  ───────────────────────────▶ GPIO 26 (automatic recovery)
+```
 
 Important: cross the data wires—sensor **TX goes to ESP32 GPIO 16 (RX)** and
 sensor **RX goes to ESP32 GPIO 17 (TX)**. Always connect ground between the two
-boards. Start with only VCC, GND, TX, and RX; add SET only when you want to use
-deep sleep.
+boards. `SET` is optional unless you want deep sleep. `RST` is recommended: it
+lets the firmware reset a sensor that has stopped producing valid UART frames.
+
+> **RST wiring:** Connect PMS `RST` directly to **GPIO 26**; it is an active-low
+> 3.3 V signal. Never connect it to 5 V. A 10 kΩ pull-up from `RST` to 3.3 V is
+> recommended for boot-time stability, but direct GPIO 26 wiring works.
 
 > **Deep sleep wiring:** `SET` must be wired to **GPIO 25** (not 3.3 V) to enable deep sleep mode.
 > When deep sleep is off, the pin is held HIGH continuously (same as tying to 3.3 V).
@@ -169,6 +184,10 @@ tries the existing connection first, then re-joins the configured network up to
 three times before waiting for the next sample cycle. Keep the ESP32 on reliable
 5 V power; a wall adapter is fine once setup is verified.
 
+If the PMS sensor returns three consecutive missing or invalid frames, the
+firmware resets it through `RST` on GPIO 26, waits for it to warm up, and retries.
+Only after three unsuccessful sensor-reset attempts does it restart the ESP32.
+
 ---
 
 ## Common first-time problems
@@ -177,6 +196,7 @@ three times before waiting for the next sample cycle. Keep the ESP32 on reliable
 |---|---|
 | Upload fails or no serial port appears | Use a USB **data** cable, unplug/replug the board, close Serial Monitor, and hold BOOT during upload if needed. |
 | `[PMS] Frame timeout` | Check 5 V, common GND, and crossed TX/RX wires. Confirm the sensor is a PMS5003 or PMS7003. |
+| `[Recovery] Resetting PMS sensor through RST pin` | The firmware detected repeated missing frames and is automatically recovering the sensor. Check the RST → GPIO 26 wire if this repeats. |
 | `[WiFi] Reconnect failed` | Confirm the network is 2.4 GHz, credentials are correct, and the router is online. |
 | `[HTTP] POST ... → 401` | `API_KEY` in `config.h` does not match Vercel. |
 | `[HTTP] POST ... → 404` or no dashboard data | Check `SERVER_URL`, including `https://` and no trailing `/`; confirm Vercel Root Directory is `esp32-pm-monitor`. |
@@ -189,7 +209,7 @@ three times before waiting for the next sample cycle. Keep the ESP32 on reliable
 - **Light / dark theme** — Apple HIG design system, follows system preference (toggle in header)
 - **AQI cards** — US EPA and India CPCB AQI calculated from PM2.5 + PM10
 - **PM cards** — PM1.0 / PM2.5 / PM10 with healthy / unhealthy tags
-- **PM and particle-count charts** — time-range selector (1 h → All)
+- **PM and particle-count charts** — time-range selector (1 h → 3 d)
 - **Sampling interval selector** — 30 s / 1 min / 15 min / 30 min (requires auth)
 - **Deep sleep toggle** — put ESP32 into deep sleep between readings to extend sensor laser life  
   Requires `SET` pin rewired to GPIO 25 (see wiring above). Disables intervals < 2 min.
