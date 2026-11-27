@@ -64,6 +64,11 @@
 #ifndef PMS_TX_PIN
   #define PMS_TX_PIN            17
 #endif
+// PMS RST is active-low. Set this to a spare output GPIO when it is wired,
+// or leave it at -1 to retain UART-only recovery.
+#ifndef PMS_RESET_PIN
+  #define PMS_RESET_PIN         -1
+#endif
 #ifndef DEFAULT_INTERVAL_SEC
   #define DEFAULT_INTERVAL_SEC  60
 #endif
@@ -115,6 +120,11 @@ static constexpr uint8_t  WIFI_CONNECT_ATTEMPTS   = 3;
 static constexpr uint16_t HTTP_CONNECT_TIMEOUT_MS  = 10000;
 static constexpr uint16_t HTTP_RESPONSE_TIMEOUT_MS = 15000;
 static constexpr uint8_t  MAX_CONSECUTIVE_POST_FAILURES = 5;
+// A UART frame timeout leaves the main loop alive, so the loop watchdog will
+// not help. Recover the sensor itself after a few consecutive bad reads.
+static constexpr uint8_t  MAX_CONSECUTIVE_PMS_FAILURES = 3;
+static constexpr uint8_t  MAX_PMS_RESET_ATTEMPTS = 3;
+static constexpr uint16_t PMS_RESET_PULSE_MS = 200;
 // Deep-sleep mode can include two bounded connection attempts and a retry delay.
 static constexpr uint32_t LOOP_WATCHDOG_TIMEOUT_SEC = 180;
 
@@ -131,6 +141,8 @@ static uint32_t g_intervalSec = DEFAULT_INTERVAL_SEC;
 #endif
 
 static uint32_t g_lastSampleMs = 0;
+static uint8_t  g_consecutivePmsFailures = 0;
+static uint8_t  g_pmsResetAttempts = 0;
 #if !STANDALONE_MODE
 static uint32_t g_lastConfigMs = 0;
 static uint8_t  g_consecutivePostFailures = 0;
@@ -215,6 +227,59 @@ bool readPmsFrame(PmsData &out, uint32_t timeoutMs = 6000) {
   static void sensorOff() {}
   static void initSetPin() {}
 #endif
+
+// ─── RST pin control (active-low; falls back to UART reinitialization) ──────
+#if defined(PMS_RESET_PIN) && PMS_RESET_PIN >= 0
+  static void initResetPin() {
+    pinMode(PMS_RESET_PIN, OUTPUT);
+    digitalWrite(PMS_RESET_PIN, HIGH);  // normal running state
+  }
+  static void resetPmsSensor() {
+    Serial.println("[Recovery] Resetting PMS sensor through RST pin");
+    Serial2.end();
+    digitalWrite(PMS_RESET_PIN, LOW);
+    delay(PMS_RESET_PULSE_MS);
+    digitalWrite(PMS_RESET_PIN, HIGH);
+    Serial.printf("[PMS] Warming up after reset (%lu s)", SENSOR_WARMUP_MS / 1000);
+    for (uint32_t i = 0; i < SENSOR_WARMUP_MS; i += 2000) {
+      delay(2000);
+      Serial.print('.');
+    }
+    Serial.println(" ready");
+    Serial2.begin(9600, SERIAL_8N1, PMS_RX_PIN, PMS_TX_PIN);
+  }
+#else
+  static void initResetPin() {}
+  static void resetPmsSensor() {
+    Serial.println("[Recovery] Reinitializing PMS UART (no RST pin configured)");
+    Serial2.end();
+    delay(100);
+    Serial2.begin(9600, SERIAL_8N1, PMS_RX_PIN, PMS_TX_PIN);
+  }
+#endif
+
+static void recordPmsFrameResult(bool success) {
+    if (success) {
+        g_consecutivePmsFailures = 0;
+        g_pmsResetAttempts = 0;
+        return;
+    }
+
+    ++g_consecutivePmsFailures;
+    Serial.printf("[Recovery] consecutive PMS frame failures: %u/%u\n",
+                  g_consecutivePmsFailures, MAX_CONSECUTIVE_PMS_FAILURES);
+    if (g_consecutivePmsFailures < MAX_CONSECUTIVE_PMS_FAILURES) return;
+
+    g_consecutivePmsFailures = 0;
+    ++g_pmsResetAttempts;
+    resetPmsSensor();
+    if (g_pmsResetAttempts >= MAX_PMS_RESET_ATTEMPTS) {
+        Serial.println("[Recovery] PMS resets exhausted — restarting ESP32");
+        Serial.flush();
+        delay(100);
+        ESP.restart();
+    }
+}
 
 // ─── WiFi / HTTP — compiled out when STANDALONE_MODE = 1 ─────────────────────
 #if !STANDALONE_MODE
@@ -383,6 +448,7 @@ void setup() {
     Serial.printf("\n\n[Boot] ESP32 PMS%d Monitor\n", SENSOR_MODEL);
 
     // Both PMS5003 and PMS7003 use 9600 baud, 8N1
+    initResetPin();
     Serial2.begin(9600, SERIAL_8N1, PMS_RX_PIN, PMS_TX_PIN);
     Serial.printf("[PMS]  UART on GPIO RX=%d  TX=%d\n", PMS_RX_PIN, PMS_TX_PIN);
     initSetPin();
@@ -426,12 +492,14 @@ void loop() {
         delay(10);
         PmsData data;
         if (readPmsFrame(data)) {
+            recordPmsFrameResult(true);
             Serial.printf("[PMS] std  PM1.0=%-4u  PM2.5=%-4u  PM10=%-4u  µg/m³\n",
                           data.pm1_0_std, data.pm2_5_std, data.pm10_std);
             Serial.printf("[PMS] atm  PM1.0=%-4u  PM2.5=%-4u  PM10=%-4u  µg/m³\n",
                           data.pm1_0_atm, data.pm2_5_atm, data.pm10_atm);
             g_lastSampleMs = millis();
         } else {
+            recordPmsFrameResult(false);
             Serial.println("[PMS] Read failed — retrying in 30 s");
             g_lastSampleMs = millis() - (g_intervalSec * 1000UL) + 30000UL;
         }
@@ -447,6 +515,7 @@ void loop() {
         delay(10);
         PmsData data;
         if (readPmsFrame(data)) {
+            recordPmsFrameResult(true);
             Serial.printf("[PMS] atm  PM1.0=%-4u  PM2.5=%-4u  PM10=%-4u  µg/m³\n",
                           data.pm1_0_atm, data.pm2_5_atm, data.pm10_atm);
             bool uploaded = postData(data);
@@ -457,6 +526,7 @@ void loop() {
             }
             recordPostResult(uploaded);
         } else {
+            recordPmsFrameResult(false);
             Serial.println("[PMS] Read failed — sleeping anyway");
         }
         doDeepSleep();
@@ -472,6 +542,7 @@ void loop() {
             delay(10);
             PmsData data;
             if (readPmsFrame(data)) {
+                recordPmsFrameResult(true);
                 Serial.printf("[PMS] std  PM1.0=%-4u  PM2.5=%-4u  PM10=%-4u  µg/m³\n",
                               data.pm1_0_std, data.pm2_5_std, data.pm10_std);
                 Serial.printf("[PMS] atm  PM1.0=%-4u  PM2.5=%-4u  PM10=%-4u  µg/m³\n",
@@ -494,6 +565,7 @@ void loop() {
                     g_lastSampleMs = millis() - (g_intervalSec * 1000UL) + 30000UL;
                 }
             } else {
+                recordPmsFrameResult(false);
                 Serial.println("[PMS] Read failed — retrying in 30 s");
                 g_lastSampleMs = millis() - (g_intervalSec * 1000UL) + 30000UL;
             }

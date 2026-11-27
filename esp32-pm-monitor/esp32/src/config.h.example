@@ -20,6 +20,10 @@
 #define PMS_RX_PIN    16
 #define PMS_TX_PIN    17
 
+// Optional but recommended: PMS RST -> GPIO 26 for automatic sensor recovery.
+// Set to -1 when RST remains tied to 3.3 V.
+#define PMS_RESET_PIN 26
+
 // Optional: connect PMS SET to GPIO 25 for dashboard-controlled deep sleep.
 // Use -1 when SET remains tied to 3.3 V and deep sleep is not wired.
 #define PMS_SET_PIN   25
