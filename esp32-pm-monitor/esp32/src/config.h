@@ -23,6 +23,7 @@
 // PMS7003: connect TX → ESP32 RX, RX → ESP32 TX
 #define PMS_RX_PIN    16   // ESP32 pin connected to sensor TX
 #define PMS_TX_PIN    17   // ESP32 pin connected to sensor RX
+#define PMS_RESET_PIN 26   // PMS RST; active-low automatic sensor recovery
 
 // ─── PMS sensor SET pin (active-high = sensor on, active-low = standby) ──────
 // Rewire: desolder SET-to-3.3V jumper, connect SET → this GPIO.
