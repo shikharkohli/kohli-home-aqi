@@ -125,8 +125,16 @@ static constexpr uint8_t  MAX_CONSECUTIVE_POST_FAILURES = 5;
 static constexpr uint8_t  MAX_CONSECUTIVE_PMS_FAILURES = 3;
 static constexpr uint8_t  MAX_PMS_RESET_ATTEMPTS = 3;
 static constexpr uint16_t PMS_RESET_PULSE_MS = 200;
+// Never spend unbounded time emptying a noisy/stuck UART buffer. The parser
+// below can resynchronize on the next 0x42 0x4D frame header.
+static constexpr uint16_t PMS_DRAIN_MAX_BYTES = 256;
+static constexpr uint16_t PMS_DRAIN_MAX_MS = 25;
 // Deep-sleep mode can include two bounded connection attempts and a retry delay.
 static constexpr uint32_t LOOP_WATCHDOG_TIMEOUT_SEC = 180;
+// A separate supervisor catches paths that do not return to loop(), where the
+// Arduino loop watchdog would otherwise be unable to observe progress.
+static constexpr uint32_t SUPERVISOR_CHECK_INTERVAL_MS = 5000;
+static constexpr uint32_t SUPERVISOR_STALL_TIMEOUT_MS = 120000;
 
 // ─── Runtime state ───────────────────────────────────────────────────────────
 #if !STANDALONE_MODE
@@ -146,6 +154,7 @@ static uint8_t  g_pmsResetAttempts = 0;
 #if !STANDALONE_MODE
 static uint32_t g_lastConfigMs = 0;
 static uint8_t  g_consecutivePostFailures = 0;
+static volatile uint32_t g_loopHeartbeat = 0;
 #endif
 
 // ─── Parsed sensor data ───────────────────────────────────────────────────────
@@ -155,6 +164,20 @@ struct PmsData {
     uint16_t cnt_0_3um, cnt_0_5um, cnt_1_0um; // particle counts / 0.1 L
     uint16_t cnt_2_5um, cnt_5_0um, cnt_10um;
 };
+
+// Empty any stale data without allowing a faulty UART to trap the loop forever.
+static void drainPmsInput() {
+    uint16_t drained = 0;
+    uint32_t deadline = millis() + PMS_DRAIN_MAX_MS;
+    while (Serial2.available() && drained < PMS_DRAIN_MAX_BYTES &&
+           (int32_t)(deadline - millis()) > 0) {
+        Serial2.read();
+        ++drained;
+    }
+    if (drained == PMS_DRAIN_MAX_BYTES) {
+        Serial.printf("[PMS] Input drain capped after %u bytes\n", drained);
+    }
+}
 
 // ─── Frame reader ─────────────────────────────────────────────────────────────
 // Blocks until a valid checksummed 32-byte frame arrives, or timeoutMs expires.
@@ -283,6 +306,34 @@ static void recordPmsFrameResult(bool success) {
 
 // ─── WiFi / HTTP — compiled out when STANDALONE_MODE = 1 ─────────────────────
 #if !STANDALONE_MODE
+
+static void loopSupervisorTask(void *) {
+    uint32_t lastHeartbeat = g_loopHeartbeat;
+    uint32_t lastProgressMs = millis();
+
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(SUPERVISOR_CHECK_INTERVAL_MS));
+        uint32_t heartbeat = g_loopHeartbeat;
+        if (heartbeat != lastHeartbeat) {
+            lastHeartbeat = heartbeat;
+            lastProgressMs = millis();
+            continue;
+        }
+        if (millis() - lastProgressMs >= SUPERVISOR_STALL_TIMEOUT_MS) {
+            // Do not depend on Serial here: a blocked serial path may be the
+            // reason that the main loop stopped making progress.
+            ESP.restart();
+        }
+    }
+}
+
+static void startLoopSupervisor() {
+    BaseType_t result = xTaskCreatePinnedToCore(
+        loopSupervisorTask, "loopSupervisor", 2048, nullptr, 1, nullptr, 0);
+    if (result != pdPASS) {
+        Serial.println("[Recovery] Failed to start loop supervisor");
+    }
+}
 
 bool wifiConnect() {
     if (WiFi.status() == WL_CONNECTED) return true;
@@ -469,8 +520,12 @@ void setup() {
     WiFi.mode(WIFI_STA);
     WiFi.persistent(false);  // avoid flash writes every time a router reconnect is needed
     WiFi.setAutoReconnect(true);
-    esp_task_wdt_init(LOOP_WATCHDOG_TIMEOUT_SEC, true);
+    esp_err_t wdtStatus = esp_task_wdt_init(LOOP_WATCHDOG_TIMEOUT_SEC, true);
+    if (wdtStatus != ESP_OK && wdtStatus != ESP_ERR_INVALID_STATE) {
+        Serial.printf("[Recovery] Loop watchdog init failed: %d\n", wdtStatus);
+    }
     enableLoopWDT();
+    startLoopSupervisor();
     wifiConnect();
     if (!g_rtcValid) {
         fetchConfig();
@@ -488,7 +543,7 @@ void loop() {
     uint32_t now = millis();
     if (now - g_lastSampleMs >= g_intervalSec * 1000UL) {
         Serial.printf("\n[Sample] Reading PMS%d...\n", SENSOR_MODEL);
-        while (Serial2.available()) Serial2.read();
+        drainPmsInput();
         delay(10);
         PmsData data;
         if (readPmsFrame(data)) {
@@ -507,11 +562,12 @@ void loop() {
     delay(100);
 
 #else
+    ++g_loopHeartbeat;
     uint32_t now = millis();
 
     if (useDeepSleep()) {
         Serial.printf("\n[Sample] Reading PMS%d (deep sleep mode)...\n", SENSOR_MODEL);
-        while (Serial2.available()) Serial2.read();
+        drainPmsInput();
         delay(10);
         PmsData data;
         if (readPmsFrame(data)) {
@@ -538,7 +594,7 @@ void loop() {
         }
         if (now - g_lastSampleMs >= g_intervalSec * 1000UL) {
             Serial.printf("\n[Sample] Reading PMS%d...\n", SENSOR_MODEL);
-            while (Serial2.available()) Serial2.read();
+            drainPmsInput();
             delay(10);
             PmsData data;
             if (readPmsFrame(data)) {
