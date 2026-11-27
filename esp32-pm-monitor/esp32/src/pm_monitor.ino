@@ -174,7 +174,7 @@ static void drainPmsInput() {
         Serial2.read();
         ++drained;
     }
-    if (Serial2.available()) {
+    if (drained == PMS_DRAIN_MAX_BYTES) {
         Serial.printf("[PMS] Input drain capped after %u bytes\n", drained);
     }
 }
