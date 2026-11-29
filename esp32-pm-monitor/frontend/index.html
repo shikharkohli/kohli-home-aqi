@@ -434,6 +434,78 @@
     height: 280px;
     width: 100%;
   }
+  .chart-intro {
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.45;
+    margin: -5px 0 16px;
+    max-width: 760px;
+  }
+  .purifier-brief {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    box-shadow: var(--shadow);
+    margin: 26px 0 14px;
+    overflow: hidden;
+  }
+  .purifier-heading {
+    align-items: baseline;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    gap: 12px;
+    justify-content: space-between;
+    padding: 18px 18px 14px;
+  }
+  .purifier-heading h2 {
+    font-size: 17px;
+    letter-spacing: -0.02em;
+    margin: 3px 0 0;
+  }
+  .purifier-kicker {
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+  }
+  .purifier-metrics {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .purifier-metric {
+    min-width: 0;
+    padding: 18px;
+  }
+  .purifier-metric + .purifier-metric { border-left: 1px solid var(--border); }
+  .purifier-label {
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.055em;
+    text-transform: uppercase;
+  }
+  .purifier-value {
+    font-size: clamp(24px, 3.5vw, 34px);
+    font-weight: 700;
+    letter-spacing: -0.045em;
+    line-height: 1.05;
+    margin-top: 7px;
+  }
+  .purifier-detail {
+    color: var(--text-2);
+    font-size: 12px;
+    line-height: 1.4;
+    margin-top: 6px;
+  }
+  .purifier-note {
+    background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+    border-top: 1px solid var(--border);
+    color: var(--text-2);
+    font-size: 13px;
+    line-height: 1.5;
+    padding: 14px 18px;
+  }
   .meta {
     display: flex;
     justify-content: space-between;
@@ -536,6 +608,9 @@
     .aqi-score, .aqi-context { padding: 20px; }
     .aqi-context h2 { font-size: 20px; }
     .aqi-metrics { grid-template-columns: 1fr; }
+    .purifier-heading { align-items: flex-start; flex-direction: column; gap: 4px; }
+    .purifier-metrics { grid-template-columns: 1fr; }
+    .purifier-metric + .purifier-metric { border-left: 0; border-top: 1px solid var(--border); }
   }
 
   @media (max-width: 680px) {
@@ -634,6 +709,40 @@
     <div class="chart-canvas"><canvas id="pmChart"></canvas></div>
   </div>
 
+  <section class="purifier-brief" id="purifierPerformance" aria-live="polite" aria-label="PM2.5 purifier performance summary">
+    <div class="purifier-heading">
+      <div>
+        <div class="purifier-kicker">Purifier performance</div>
+        <h2>Observed PM2.5 clearance</h2>
+      </div>
+      <div class="purifier-kicker" id="clearanceRunCount">Waiting for reduction runs</div>
+    </div>
+    <div class="purifier-metrics">
+      <div class="purifier-metric">
+        <div class="purifier-label">Latest 50% reduction</div>
+        <div class="purifier-value" id="clearanceLatest">—</div>
+        <div class="purifier-detail" id="clearanceLatestDetail">A completed PM2.5 decline will appear here.</div>
+      </div>
+      <div class="purifier-metric">
+        <div class="purifier-label">Typical clearance</div>
+        <div class="purifier-value" id="clearanceTypical">—</div>
+        <div class="purifier-detail" id="clearanceTypicalDetail">Median of the recent completed runs.</div>
+      </div>
+      <div class="purifier-metric">
+        <div class="purifier-label">Change vs baseline</div>
+        <div class="purifier-value" id="clearanceChange">—</div>
+        <div class="purifier-detail" id="clearanceChangeDetail">More completed runs are needed for a trend.</div>
+      </div>
+    </div>
+    <div class="purifier-note" id="clearanceNote">This uses only PM2.5 readings from this monitor. It does not compare indoor and outdoor air.</div>
+  </section>
+
+  <div class="chart-wrap">
+    <h2>PM2.5 reduction time</h2>
+    <p class="chart-intro">Each point is the time taken for a local PM2.5 peak to fall by 50%. Lower is faster. The line is a five-run median, which makes a sustained slowdown easier to spot.</p>
+    <div class="chart-canvas"><canvas id="clearanceChart"></canvas></div>
+  </div>
+
   <div class="chart-wrap">
     <h2>Particle counts (per 0.1L)</h2>
     <div class="chart-canvas"><canvas id="cntChart"></canvas></div>
@@ -677,7 +786,7 @@
 const REFRESH_MS = 15000;
 const VALID_INTERVALS = [30, 60, 900, 1800];
 let currentHours = 24;
-let pmChart, cntChart;
+let pmChart, cntChart, clearanceChart;
 let serverInterval = null; // last known from server
 let pendingInterval = null;
 let serverDeepSleep = null;
@@ -983,7 +1092,7 @@ function chartOpts(yLabel) {
   };
 }
 function restyleCharts() {
-  for (const ch of [pmChart, cntChart]) {
+  for (const ch of [pmChart, cntChart, clearanceChart]) {
     if (!ch) continue;
     const yLabel = ch.options.scales.y.title.text;
     ch.options = chartOpts(yLabel);
@@ -1012,6 +1121,132 @@ function initCharts() {
     ]},
     options: chartOpts('count / 0.1L'),
   });
+  clearanceChart = new Chart($('clearanceChart'), {
+    type: 'line',
+    data: { datasets: [
+      {
+        label: 'Completed reduction', data: [], borderColor: '#0a84ff',
+        backgroundColor: '#0a84ff', borderWidth: 0, pointRadius: 4,
+        pointHoverRadius: 6, showLine: false,
+      },
+      {
+        label: '5-run median', data: [], borderColor: '#30d158',
+        backgroundColor: '#30d15833', borderWidth: 2.5, tension: 0.25,
+        pointRadius: 0, pointHoverRadius: 4, fill: false,
+      },
+    ]},
+    options: chartOpts('Minutes to reduce PM2.5 by 50%'),
+  });
+}
+
+const CLEARANCE_FRACTION = 0.5;
+const CLEARANCE_MIN_START = 10;
+const CLEARANCE_MAX_SECONDS = 12 * 60 * 60;
+const CLEARANCE_TREND_RUNS = 5;
+
+function median(values) {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+function formatMinutes(minutes) {
+  if (minutes == null || !Number.isFinite(minutes)) return '—';
+  if (minutes < 1) return '<1 min';
+  if (minutes < 60) return `${Math.round(minutes)} min`;
+  const hours = Math.floor(minutes / 60);
+  const remainder = Math.round(minutes % 60);
+  return remainder ? `${hours}h ${remainder}m` : `${hours}h`;
+}
+
+// A run begins at an indoor local PM2.5 peak and ends when that reading falls
+// by 50%. This is an observed clearance proxy; it deliberately uses no outdoor
+// data or outdoor/indoor comparison.
+function findClearanceRuns(rows) {
+  const readings = [...rows]
+    .filter(r => Number.isFinite(r.ts) && Number.isFinite(r.pm2_5_atm))
+    .sort((a, b) => a.ts - b.ts)
+    .map(r => ({ ts: r.ts, value: r.pm2_5_atm }));
+  const runs = [];
+
+  for (let startIndex = 1; startIndex < readings.length - 1;) {
+    const start = readings[startIndex];
+    const previous = readings[startIndex - 1];
+    const next = readings[startIndex + 1];
+    const isLocalPeak = start.value >= previous.value && start.value > next.value;
+    if (!isLocalPeak || start.value < CLEARANCE_MIN_START) {
+      startIndex += 1;
+      continue;
+    }
+
+    const target = start.value * CLEARANCE_FRACTION;
+    let completed = false;
+    for (let endIndex = startIndex + 1; endIndex < readings.length; endIndex += 1) {
+      const before = readings[endIndex - 1];
+      const end = readings[endIndex];
+      const elapsedSeconds = end.ts - start.ts;
+      if (elapsedSeconds > CLEARANCE_MAX_SECONDS) break;
+      // A new substantially higher peak starts a different cleaning run.
+      if (end.value > start.value * 1.15) break;
+      if (end.value <= target) {
+        const span = end.value - before.value;
+        const crossingFraction = span === 0 ? 1 : (target - before.value) / span;
+        const crossedAt = before.ts + Math.max(0, Math.min(1, crossingFraction)) * (end.ts - before.ts);
+        runs.push({
+          startedAt: start.ts,
+          endedAt: crossedAt,
+          startValue: start.value,
+          minutes: (crossedAt - start.ts) / 60,
+        });
+        startIndex = endIndex;
+        completed = true;
+        break;
+      }
+    }
+    if (!completed) startIndex += 1;
+  }
+  return runs;
+}
+
+function rollingMedianRuns(runs) {
+  return runs.map((run, index) => {
+    const windowStart = Math.max(0, index - CLEARANCE_TREND_RUNS + 1);
+    return { x: new Date(run.startedAt * 1000), y: median(runs.slice(windowStart, index + 1).map(item => item.minutes)) };
+  });
+}
+
+function renderPurifierPerformance(runs) {
+  const latest = runs.at(-1);
+  const recent = runs.slice(-CLEARANCE_TREND_RUNS);
+  const recentMedian = median(recent.map(run => run.minutes));
+  $('clearanceRunCount').textContent = runs.length
+    ? `${runs.length} completed reduction${runs.length === 1 ? '' : 's'}`
+    : 'No completed reductions yet';
+  $('clearanceLatest').textContent = latest ? formatMinutes(latest.minutes) : '—';
+  $('clearanceLatestDetail').textContent = latest
+    ? `From ${Math.round(latest.startValue)} to ${Math.round(latest.startValue * CLEARANCE_FRACTION)} µg/m³.`
+    : 'A completed PM2.5 decline will appear here.';
+  $('clearanceTypical').textContent = recentMedian == null ? '—' : formatMinutes(recentMedian);
+  $('clearanceTypicalDetail').textContent = recent.length
+    ? `Median of the latest ${recent.length} completed run${recent.length === 1 ? '' : 's'}.`
+    : 'Median of the recent completed runs.';
+
+  if (runs.length < CLEARANCE_TREND_RUNS * 2) {
+    $('clearanceChange').textContent = '—';
+    $('clearanceChangeDetail').textContent = `Need ${CLEARANCE_TREND_RUNS * 2} completed runs for a baseline.`;
+    $('clearanceNote').textContent = 'This uses only PM2.5 readings from this monitor. It does not compare indoor and outdoor air.';
+    return;
+  }
+
+  const baseline = median(runs.slice(0, CLEARANCE_TREND_RUNS).map(run => run.minutes));
+  const change = ((recentMedian - baseline) / baseline) * 100;
+  const direction = change > 0 ? 'slower' : 'faster';
+  $('clearanceChange').textContent = `${Math.abs(Math.round(change))}% ${direction}`;
+  $('clearanceChangeDetail').textContent = `Latest ${CLEARANCE_TREND_RUNS}-run median vs first ${CLEARANCE_TREND_RUNS}.`;
+  $('clearanceNote').textContent = change >= 50
+    ? 'Clearance is persistently slower than this range’s baseline. Check purifier speed, seals, and the pre-filter; if comparable runs stay this slow, a HEPA replacement is worth considering.'
+    : 'This uses only PM2.5 readings from this monitor. Keep purifier setting, doors, and major particle sources similar when comparing runs.';
 }
 
 function updateCharts(rows) {
@@ -1029,6 +1264,12 @@ function updateCharts(rows) {
   cntChart.data.datasets[3].data = pt('cnt_2_5um');
   cntChart.data.datasets[4].data = pt('cnt_5_0um');
   cntChart.update('none');
+
+  const runs = findClearanceRuns(sorted);
+  clearanceChart.data.datasets[0].data = runs.map(run => ({ x: new Date(run.startedAt * 1000), y: run.minutes }));
+  clearanceChart.data.datasets[1].data = rollingMedianRuns(runs);
+  clearanceChart.update('none');
+  renderPurifierPerformance(runs);
 }
 
 function syncIntervalOptions(deepSleepOn) {
