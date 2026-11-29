@@ -462,6 +462,14 @@
     letter-spacing: -0.02em;
     margin: 3px 0 0;
   }
+  .purifier-actions {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    justify-content: flex-end;
+  }
+  .clearance-window button { padding-inline: 10px; }
   .purifier-kicker {
     color: var(--muted);
     font-size: 11px;
@@ -608,7 +616,8 @@
     .aqi-score, .aqi-context { padding: 20px; }
     .aqi-context h2 { font-size: 20px; }
     .aqi-metrics { grid-template-columns: 1fr; }
-    .purifier-heading { align-items: flex-start; flex-direction: column; gap: 4px; }
+    .purifier-heading { align-items: flex-start; flex-direction: column; gap: 8px; }
+    .purifier-actions { align-items: flex-start; flex-direction: column; }
     .purifier-metrics { grid-template-columns: 1fr; }
     .purifier-metric + .purifier-metric { border-left: 0; border-top: 1px solid var(--border); }
   }
@@ -716,7 +725,13 @@
         <div class="purifier-kicker">Purifier performance</div>
         <h2>Observed PM2.5 clearance</h2>
       </div>
-      <div class="purifier-kicker" id="clearanceRunCount">Waiting for reduction runs</div>
+      <div class="purifier-actions">
+        <div class="segmented clearance-window" id="clearanceWindowBtns" role="group" aria-label="PM2.5 clearance time window">
+          <button class="active" data-clearance-window="all" aria-pressed="true">All hours</button>
+          <button data-clearance-window="overnight" aria-pressed="false">11 PM–7 AM</button>
+        </div>
+        <div class="purifier-kicker" id="clearanceRunCount">Waiting for reduction runs</div>
+      </div>
     </div>
     <div class="purifier-metrics">
       <div class="purifier-metric">
@@ -791,6 +806,7 @@ let pmChart, cntChart, clearanceChart;
 let serverInterval = null; // last known from server
 let pendingInterval = null;
 let serverDeepSleep = null;
+let overnightClearanceOnly = false;
 const MIN_DEEP_SLEEP_INTERVAL = 120;
 
 const $ = (id) => document.getElementById(id);
@@ -1228,13 +1244,26 @@ function replacementThreshold(runs) {
   return baseline * 1.5;
 }
 
+function isOvernightClearanceTime(timestamp) {
+  const hour = new Date(timestamp * 1000).getHours();
+  return hour >= 23 || hour < 7;
+}
+
+function filterClearanceRuns(runs) {
+  if (!overnightClearanceOnly) return runs;
+  return runs.filter(run =>
+    isOvernightClearanceTime(run.startedAt) && isOvernightClearanceTime(run.endedAt)
+  );
+}
+
 function renderPurifierPerformance(runs) {
+  const scope = overnightClearanceOnly ? 'overnight ' : '';
   const latest = runs.at(-1);
   const recent = runs.slice(-CLEARANCE_TREND_RUNS);
   const recentMedian = median(recent.map(run => run.minutes));
   $('clearanceRunCount').textContent = runs.length
-    ? `${runs.length} completed reduction${runs.length === 1 ? '' : 's'}`
-    : 'No completed reductions yet';
+    ? `${runs.length} completed ${scope}reduction${runs.length === 1 ? '' : 's'}`
+    : `No completed ${scope}reductions yet`;
   $('clearanceLatest').textContent = latest ? formatMinutes(latest.minutes) : '—';
   $('clearanceLatestDetail').textContent = latest
     ? `From ${Math.round(latest.startValue)} to ${Math.round(latest.startValue * CLEARANCE_FRACTION)} µg/m³.`
@@ -1248,7 +1277,9 @@ function renderPurifierPerformance(runs) {
   if (threshold == null) {
     $('clearanceChange').textContent = '—';
     $('clearanceChangeDetail').textContent = `Need ${CLEARANCE_TREND_RUNS * 2} completed runs for a baseline.`;
-    $('clearanceNote').textContent = 'This uses only PM2.5 readings from this monitor. It does not compare indoor and outdoor air.';
+    $('clearanceNote').textContent = overnightClearanceOnly
+      ? 'Overnight view includes only runs that begin and reach their 50% reduction between 11 PM and 7 AM local time. It affects only this purifier-performance section.'
+      : 'This uses only PM2.5 readings from this monitor. It does not compare indoor and outdoor air.';
     return;
   }
 
@@ -1259,7 +1290,9 @@ function renderPurifierPerformance(runs) {
   $('clearanceChangeDetail').textContent = `Latest ${CLEARANCE_TREND_RUNS}-run median vs first ${CLEARANCE_TREND_RUNS}.`;
   $('clearanceNote').textContent = change >= 50
     ? 'Clearance is persistently slower than this range’s baseline. Check purifier speed, seals, and the pre-filter; if comparable runs stay this slow, a HEPA replacement is worth considering.'
-    : 'This uses only PM2.5 readings from this monitor. Keep purifier setting, doors, and major particle sources similar when comparing runs.';
+    : overnightClearanceOnly
+      ? 'Overnight view uses runs from 11 PM to 7 AM local time only. Keep purifier setting and bedroom doors consistent when comparing its trend.'
+      : 'This uses only PM2.5 readings from this monitor. Keep purifier setting, doors, and major particle sources similar when comparing runs.';
 }
 
 function updateCharts(rows) {
@@ -1278,7 +1311,7 @@ function updateCharts(rows) {
   cntChart.data.datasets[4].data = pt('cnt_5_0um');
   cntChart.update('none');
 
-  const runs = findClearanceRuns(sorted);
+  const runs = filterClearanceRuns(findClearanceRuns(sorted));
   clearanceChart.data.datasets[0].data = runs.map(run => ({ x: new Date(run.startedAt * 1000), y: run.minutes }));
   clearanceChart.data.datasets[1].data = rollingMedianRuns(runs);
   const threshold = replacementThreshold(runs);
@@ -1369,6 +1402,19 @@ $('rangeBtns').addEventListener('click', (ev) => {
   btn.classList.add('active');
   const h = btn.dataset.hours;
   currentHours = h ? parseInt(h, 10) : null;
+  fetchAll();
+});
+
+/* ── Purifier clearance window — does not affect any other dashboard chart ── */
+$('clearanceWindowBtns').addEventListener('click', (ev) => {
+  const btn = ev.target.closest('button');
+  if (!btn) return;
+  overnightClearanceOnly = btn.dataset.clearanceWindow === 'overnight';
+  document.querySelectorAll('#clearanceWindowBtns button').forEach((item) => {
+    const active = item === btn;
+    item.classList.toggle('active', active);
+    item.setAttribute('aria-pressed', String(active));
+  });
   fetchAll();
 });
 
