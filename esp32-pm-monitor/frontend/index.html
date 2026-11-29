@@ -665,6 +665,7 @@
         <button data-hours="6">6h</button>
         <button data-hours="24" class="active">24h</button>
         <button data-hours="72">3d</button>
+        <button data-hours="" title="Plot all retained readings">All</button>
       </div>
     </div>
     <div class="toolbar-group">
@@ -739,7 +740,7 @@
 
   <div class="chart-wrap">
     <h2>PM2.5 reduction time</h2>
-    <p class="chart-intro">Each point is the time taken for a local PM2.5 peak to fall by 50%. Lower is faster. The line is a five-run median, which makes a sustained slowdown easier to spot.</p>
+    <p class="chart-intro">Each point is the time taken for a local PM2.5 peak to fall by 50%. Lower is faster. The green line is a five-run median; the dashed red line marks a sustained 50% slowdown from the first five completed runs.</p>
     <div class="chart-canvas"><canvas id="clearanceChart"></canvas></div>
   </div>
 
@@ -1134,6 +1135,11 @@ function initCharts() {
         backgroundColor: '#30d15833', borderWidth: 2.5, tension: 0.25,
         pointRadius: 0, pointHoverRadius: 4, fill: false,
       },
+      {
+        label: 'Consider HEPA replacement', data: [], borderColor: '#ff453a',
+        backgroundColor: '#ff453a', borderWidth: 2, borderDash: [7, 5],
+        pointRadius: 0, pointHoverRadius: 0, fill: false,
+      },
     ]},
     options: chartOpts('Minutes to reduce PM2.5 by 50%'),
   });
@@ -1216,6 +1222,12 @@ function rollingMedianRuns(runs) {
   });
 }
 
+function replacementThreshold(runs) {
+  if (runs.length < CLEARANCE_TREND_RUNS * 2) return null;
+  const baseline = median(runs.slice(0, CLEARANCE_TREND_RUNS).map(run => run.minutes));
+  return baseline * 1.5;
+}
+
 function renderPurifierPerformance(runs) {
   const latest = runs.at(-1);
   const recent = runs.slice(-CLEARANCE_TREND_RUNS);
@@ -1232,14 +1244,15 @@ function renderPurifierPerformance(runs) {
     ? `Median of the latest ${recent.length} completed run${recent.length === 1 ? '' : 's'}.`
     : 'Median of the recent completed runs.';
 
-  if (runs.length < CLEARANCE_TREND_RUNS * 2) {
+  const threshold = replacementThreshold(runs);
+  if (threshold == null) {
     $('clearanceChange').textContent = '—';
     $('clearanceChangeDetail').textContent = `Need ${CLEARANCE_TREND_RUNS * 2} completed runs for a baseline.`;
     $('clearanceNote').textContent = 'This uses only PM2.5 readings from this monitor. It does not compare indoor and outdoor air.';
     return;
   }
 
-  const baseline = median(runs.slice(0, CLEARANCE_TREND_RUNS).map(run => run.minutes));
+  const baseline = threshold / 1.5;
   const change = ((recentMedian - baseline) / baseline) * 100;
   const direction = change > 0 ? 'slower' : 'faster';
   $('clearanceChange').textContent = `${Math.abs(Math.round(change))}% ${direction}`;
@@ -1268,6 +1281,11 @@ function updateCharts(rows) {
   const runs = findClearanceRuns(sorted);
   clearanceChart.data.datasets[0].data = runs.map(run => ({ x: new Date(run.startedAt * 1000), y: run.minutes }));
   clearanceChart.data.datasets[1].data = rollingMedianRuns(runs);
+  const threshold = replacementThreshold(runs);
+  clearanceChart.data.datasets[2].data = threshold == null ? [] : [
+    { x: new Date(runs[0].startedAt * 1000), y: threshold },
+    { x: new Date(runs.at(-1).startedAt * 1000), y: threshold },
+  ];
   clearanceChart.update('none');
   renderPurifierPerformance(runs);
 }
@@ -1295,8 +1313,12 @@ async function fetchAll() {
     const sampleSeconds = serverInterval && VALID_INTERVALS.includes(serverInterval)
       ? serverInterval
       : 30;
-    const historyLimit = Math.min(10000, Math.ceil((currentHours * 3600) / sampleSeconds) + 100);
-    const qs = `?hours=${currentHours}&limit=${historyLimit}`;
+    const historyLimit = currentHours == null
+      ? 10000
+      : Math.min(10000, Math.ceil((currentHours * 3600) / sampleSeconds) + 100);
+    const qs = currentHours == null
+      ? `?limit=${historyLimit}`
+      : `?hours=${currentHours}&limit=${historyLimit}`;
     const [dataRes, cfgRes] = await Promise.all([
       fetch('/api/data' + qs),
       fetch('/api/config'),
