@@ -408,6 +408,12 @@
   .exposure-illustration p { color: var(--text-2); font-size: 14px; margin-top: 4px; }
   .exposure-illustration .exposure-caveat { color: var(--muted); font-size: 12px; line-height: 1.4; margin-top: 7px; }
   .aqi-method { border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; line-height: 1.45; margin-top: 16px; padding-top: 12px; }
+  .purifier-value.comparison-status { font-size: 25px; line-height: 1.2; }
+  .overnight-table-wrap { overflow-x: auto; margin-top: 12px; }
+  .overnight-table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left; }
+  .overnight-table th, .overnight-table td { padding: 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .chart-wrap details { margin-top: 18px; }
+  .chart-wrap summary { cursor: pointer; padding: 10px 0; }
   .driver-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .driver-card { min-height: 145px; }
   .driver-card.primary-driver { box-shadow: 0 0 0 1px var(--aqi-color, var(--accent)), var(--shadow); }
@@ -727,40 +733,46 @@
     <div class="purifier-heading">
       <div>
         <div class="purifier-kicker">Purifier performance</div>
-        <h2>Observed PM2.5 clearance</h2>
+        <h2>Overnight PM2.5 performance</h2>
       </div>
       <div class="purifier-actions">
-        <div class="segmented clearance-window" id="clearanceWindowBtns" role="group" aria-label="PM2.5 clearance time window">
-          <button class="active" data-clearance-window="all" aria-pressed="true">All hours</button>
-          <button data-clearance-window="overnight" aria-pressed="false">11 PM–7 AM</button>
-        </div>
-        <div class="purifier-kicker" id="clearanceRunCount">Waiting for reduction runs</div>
+        <label>Show nights <select id="overnightRange"><option value="7">Latest 7</option><option value="30">Latest 30</option><option value="all">All history</option></select></label>
+        <div class="purifier-kicker" id="clearanceRunCount">11 PM–7 AM · Asia/Kolkata</div>
       </div>
     </div>
     <div class="purifier-metrics">
       <div class="purifier-metric">
-        <div class="purifier-label">Latest 50% reduction</div>
+        <div class="purifier-label">Latest overnight reduction</div>
         <div class="purifier-value" id="clearanceLatest">—</div>
-        <div class="purifier-detail" id="clearanceLatestDetail">A completed PM2.5 decline will appear here.</div>
+        <div class="purifier-detail" id="clearanceLatestDetail">Waiting for a complete qualifying night.</div>
       </div>
       <div class="purifier-metric">
-        <div class="purifier-label">Typical clearance</div>
+        <div class="purifier-label">Time to reach 50%</div>
         <div class="purifier-value" id="clearanceTypical">—</div>
-        <div class="purifier-detail" id="clearanceTypicalDetail">Median of the recent completed runs.</div>
+        <div class="purifier-detail" id="clearanceTypicalDetail">First observed halving after 11 PM.</div>
       </div>
       <div class="purifier-metric">
-        <div class="purifier-label">Change vs baseline</div>
+        <div class="purifier-label">Historical comparison</div>
         <div class="purifier-value" id="clearanceChange">—</div>
-        <div class="purifier-detail" id="clearanceChangeDetail">More completed runs are needed for a trend.</div>
+        <div class="purifier-detail" id="clearanceChangeDetail">Earliest five qualifying nights vs five later nights.</div>
       </div>
     </div>
-    <div class="purifier-note" id="clearanceNote">This uses only PM2.5 readings from this monitor. It does not compare indoor and outdoor air.</div>
+    <div class="purifier-note" id="clearanceNote">Comparing 11 PM–7 AM each night, when doors are shut and the purifier runs continuously.</div>
   </section>
 
   <div class="chart-wrap">
-    <h2>PM2.5 reduction time</h2>
-    <p class="chart-intro">Each point is the time taken for a local PM2.5 peak to fall by 50%. Lower is faster. The green line is a five-run median; the dashed red line marks a sustained 50% slowdown from the first five completed runs.</p>
+    <h2>Same hours, different nights</h2>
+    <p class="chart-intro">Each night starts at 100% of its 11:00–11:15 PM median. Lower curves mean greater reduction. Missing periods remain gaps. All times are Asia/Kolkata.</p>
     <div class="chart-canvas"><canvas id="clearanceChart"></canvas></div>
+  </div>
+
+  <div class="chart-wrap">
+    <h2>Overnight reduction by date</h2>
+    <p class="chart-intro">11:00–11:15 PM median compared with 6:45–7:00 AM median. Negative values mean PM2.5 rose. The historical reference stays fixed when you change the displayed nights.</p>
+    <div class="chart-canvas"><canvas id="overnightTrendChart"></canvas></div>
+    <details><summary>Night-by-night evidence and exclusions</summary>
+      <div class="overnight-table-wrap"><table class="overnight-table"><thead><tr><th>Night starting</th><th>Observed</th><th>Start → end PM2.5</th><th>Reduction</th><th>First observed 50%</th><th>Eligibility</th></tr></thead><tbody id="overnightRows"></tbody></table></div>
+    </details>
   </div>
 
   <div class="chart-wrap">
@@ -806,11 +818,11 @@
 const REFRESH_MS = 15000;
 const VALID_INTERVALS = [30, 60, 900, 1800];
 let currentHours = 24;
-let pmChart, cntChart, clearanceChart;
+let pmChart, cntChart, clearanceChart, overnightTrendChart;
 let serverInterval = null; // last known from server
 let pendingInterval = null;
 let serverDeepSleep = null;
-let overnightClearanceOnly = false;
+let overnightSummary = null;
 const MIN_DEEP_SLEEP_INTERVAL = 120;
 
 const $ = (id) => document.getElementById(id);
@@ -1155,10 +1167,11 @@ function chartOpts(yLabel) {
   };
 }
 function restyleCharts() {
-  for (const ch of [pmChart, cntChart, clearanceChart]) {
+  for (const ch of [pmChart, cntChart, clearanceChart, overnightTrendChart]) {
     if (!ch) continue;
     const yLabel = ch.options.scales.y.title.text;
-    ch.options = chartOpts(yLabel);
+    ch.options = ch === clearanceChart ? overnightCurveOpts()
+      : ch === overnightTrendChart ? overnightTrendOpts() : chartOpts(yLabel);
     ch.update('none');
   }
 }
@@ -1185,29 +1198,12 @@ function initCharts() {
     options: chartOpts('count / 0.1L'),
   });
   clearanceChart = new Chart($('clearanceChart'), {
-    type: 'line',
-    data: { datasets: [
-      {
-        label: 'Completed reduction', data: [], borderColor: '#0a84ff',
-        backgroundColor: '#0a84ff', borderWidth: 0, pointRadius: 4,
-        pointHoverRadius: 6, showLine: false,
-      },
-      {
-        label: '5-run median', data: [], borderColor: '#30d158',
-        backgroundColor: '#30d15833', borderWidth: 2.5, tension: 0.25,
-        pointRadius: 0, pointHoverRadius: 4, fill: false,
-      },
-      {
-        label: 'Consider HEPA replacement', data: [], borderColor: '#ff453a',
-        backgroundColor: '#ff453a', borderWidth: 2, borderDash: [7, 5],
-        pointRadius: 0, pointHoverRadius: 0, fill: false,
-      },
-    ]},
-    options: chartOpts('Minutes to reduce PM2.5 by 50%'),
+    type: 'line', data: { datasets: [] }, options: overnightCurveOpts(),
+  });
+  overnightTrendChart = new Chart($('overnightTrendChart'), {
+    type: 'line', data: { datasets: [] }, options: overnightTrendOpts(),
   });
 }
-
-const CLEARANCE_TREND_RUNS = 5;
 
 function median(values) {
   if (!values.length) return null;
@@ -1218,102 +1214,125 @@ function median(values) {
 
 function formatMinutes(minutes) {
   if (minutes == null || !Number.isFinite(minutes)) return '—';
-  if (minutes < 1) return '<1 min';
-  if (minutes < 60) return `${Math.round(minutes)} min`;
-  const hours = Math.floor(minutes / 60);
-  const remainder = Math.round(minutes % 60);
-  return remainder ? `${hours}h ${remainder}m` : `${hours}h`;
+  const total = Math.round(minutes);
+  if (total < 1) return '<1 min';
+  const hours = Math.floor(total / 60);
+  const remainder = total % 60;
+  return hours ? (remainder ? `${hours}h ${remainder}m` : `${hours}h`) : `${total} min`;
 }
 
-function rollingMedianRuns(runs) {
-  return runs.map((run, index) => {
-    const windowStart = Math.max(0, index - CLEARANCE_TREND_RUNS + 1);
-    return { x: new Date(run.startedAt * 1000), y: median(runs.slice(windowStart, index + 1).map(item => item.minutes)) };
-  });
-}
-function rollingMedianPoints(points) {
-  return points.map((point, index) => {
-    const windowStart = Math.max(0, index - CLEARANCE_TREND_RUNS + 1);
-    return { x: point.x, y: median(points.slice(windowStart, index + 1).map(item => item.y)) };
-  });
+function overnightCurveOpts() {
+  const opts = chartOpts('PM2.5 remaining (% of starting level)');
+  opts.scales.x = {
+    type: 'linear', min: 0, max: 8,
+    title: { display: true, text: 'Clock time · Asia/Kolkata', color: themePalette().tick },
+    ticks: { color: themePalette().tick, stepSize: 1,
+      callback: value => ['11 PM', '12 AM', '1 AM', '2 AM', '3 AM', '4 AM', '5 AM', '6 AM', '7 AM'][value] || '' },
+    grid: { color: themePalette().grid },
+  };
+  opts.interaction = { mode: 'nearest', intersect: false };
+  opts.plugins.tooltip.callbacks = {
+    title: items => {
+      const hour = items[0]?.parsed.x ?? 0;
+      const total = Math.round(hour * 60);
+      const clock = (23 * 60 + total) % (24 * 60);
+      return `${String(Math.floor(clock / 60)).padStart(2, '0')}:${String(clock % 60).padStart(2, '0')} IST`;
+    },
+    label: item => `${item.dataset.label}: ${item.parsed.y.toFixed(1)}% remaining`,
+  };
+  return opts;
 }
 
-function renderPurifierPerformance(runs, baselineMinutes) {
-  const scope = overnightClearanceOnly ? 'overnight ' : '';
-  const latest = runs.at(-1);
-  const recent = runs.slice(-CLEARANCE_TREND_RUNS);
-  const recentMedian = median(recent.map(run => run.minutes));
-  $('clearanceRunCount').textContent = runs.length
-    ? `${runs.length} completed ${scope}reduction${runs.length === 1 ? '' : 's'}`
-    : `No completed ${scope}reductions yet`;
-  $('clearanceLatest').textContent = latest ? formatMinutes(latest.minutes) : '—';
+function overnightTrendOpts() {
+  const opts = chartOpts('PM2.5 removed overnight (%)');
+  opts.scales.x = {
+    type: 'category', title: { display: true, text: 'Night starting date · Asia/Kolkata', color: themePalette().tick },
+    ticks: { color: themePalette().tick, maxRotation: 45 },
+    grid: { color: themePalette().grid },
+  };
+  return opts;
+}
+
+function renderOvernightPerformance(summary) {
+  overnightSummary = summary;
+  const nights = summary?.nights || [];
+  const comparison = summary?.comparison || {};
+  const qualified = nights.filter(n => n.qualified);
+  const latest = qualified.at(-1);
+  const count = $('overnightRange').value;
+  const shown = count === 'all' ? nights : nights.slice(-Number(count));
+  const valid = shown.filter(n => n.qualified);
+  const percent = value => value == null ? '—' : `${Math.round(value)}%`;
+  $('clearanceRunCount').textContent = `${qualified.length} qualifying nights · 11 PM–7 AM IST`;
+  $('clearanceLatest').textContent = latest ? percent(latest.reduction_pct) : '—';
   $('clearanceLatestDetail').textContent = latest
-    ? `From ${Math.round(latest.startValue)} to ${Math.round(latest.startValue * 0.5)} µg/m³.`
-    : 'A completed PM2.5 decline will appear here.';
-  $('clearanceTypical').textContent = recentMedian == null ? '—' : formatMinutes(recentMedian);
-  $('clearanceTypicalDetail').textContent = recent.length
-    ? `Median of the latest ${recent.length} completed run${recent.length === 1 ? '' : 's'}.`
-    : 'Median of the recent completed runs.';
-
-  if (baselineMinutes == null) {
-    $('clearanceChange').textContent = '—';
-    $('clearanceChangeDetail').textContent = `Need ${CLEARANCE_TREND_RUNS * 2} completed runs for a baseline.`;
-    $('clearanceNote').textContent = overnightClearanceOnly
-      ? 'Overnight view includes only runs that begin and reach their 50% reduction between 11 PM and 7 AM local time. It affects only this purifier-performance section.'
-      : 'This uses only PM2.5 readings from this monitor. It does not compare indoor and outdoor air.';
-    return;
+    ? `${latest.date}: ${Math.round(latest.start_pm25)} → ${Math.round(latest.end_pm25)} µg/m³; ${latest.coverage_hours.toFixed(1)}h observed.`
+    : 'Need 7h coverage, both boundary windows, and starting PM2.5 ≥20 µg/m³.';
+  $('clearanceTypical').textContent = latest
+    ? (latest.half_minutes == null ? 'Not reached' : formatMinutes(latest.half_minutes)) : '—';
+  $('clearanceTypicalDetail').textContent = latest
+    ? (latest.half_minutes == null ? `No reading reached half the starting level by 7 AM on ${latest.date}.`
+      : 'Time from 11 PM to first observed halving, after the initial 15-minute window.')
+    : 'Only observed halvings appear; missing readings can delay detection.';
+  const reference = comparison.reference;
+  const states = {
+    insufficient_history: 'More history needed',
+    no_positive_reference: 'Reference showed no reduction',
+    no_overnight_reduction: 'No overnight reduction',
+    reduced_performance: 'Reduced performance',
+    consistent_reduction: 'Consistent reduction',
+  };
+  $('clearanceChange').textContent = states[comparison.status] || 'Unavailable';
+  $('clearanceChange').classList.add('comparison-status');
+  $('clearanceChangeDetail').textContent = reference
+    ? `Reference ${percent(reference.reduction_pct)} (${reference.dates[0]}–${reference.dates.at(-1)}); latest ${comparison.recent_dates.length}/5 later nights: ${percent(comparison.recent_reduction_pct)} removed.`
+    : `${qualified.length}/5 qualifying nights for the fixed historical reference, then five later nights for comparison.`;
+  let note = comparison.status === 'reduced_performance' || comparison.status === 'no_overnight_reduction'
+    ? 'Recent overnight removal is lower. Inspect the pre-filter, fan setting and seals; HEPA replacement may help if the decline continues. Room PM2.5 alone cannot identify which component caused the change.'
+    : 'This measures observed overnight room cleaning. The historical reference describes earlier performance and does not certify that the filter was healthy then.';
+  if (reference && comparison.recent_dates.length === 5) {
+    note += ` Change: ${comparison.change_percentage_points.toFixed(1)} percentage points. “Reduced” flags a ≥30% relative drop in median overnight removal, a monitoring rule rather than a validated replacement threshold.`;
   }
-
-  const change = ((recentMedian - baselineMinutes) / baselineMinutes) * 100;
-  const direction = change > 0 ? 'slower' : 'faster';
-  $('clearanceChange').textContent = `${Math.abs(Math.round(change))}% ${direction}`;
-  $('clearanceChangeDetail').textContent = `Latest ${CLEARANCE_TREND_RUNS}-run median vs the first ${CLEARANCE_TREND_RUNS} completed runs.`;
-  $('clearanceNote').textContent = change >= 50
-    ? 'Clearance is persistently slower than this range’s baseline. Check purifier speed, seals, and the pre-filter; if comparable runs stay this slow, a HEPA replacement is worth considering.'
-    : overnightClearanceOnly
-      ? 'Overnight view uses runs from 11 PM to 7 AM local time only. Keep purifier setting and bedroom doors consistent when comparing its trend.'
-      : 'This uses only PM2.5 readings from this monitor. Keep purifier setting, doors, and major particle sources similar when comparing runs.';
+  const last = nights.at(-1);
+  if (last && !last.qualified) note += ` Latest completed night (${last.date}) excluded: ${last.exclusion_reasons.join('; ')}.`;
+  if (summary?.ongoing_night_excluded) note += ' Tonight is still in progress and excluded.';
+  $('clearanceNote').textContent = note;
+  $('overnightRows').innerHTML = [...shown].reverse().map(n => `<tr>
+    <td>${n.date}</td><td>${n.coverage_hours.toFixed(1)}h / 8h</td>
+    <td>${n.start_pm25 == null ? '—' : Math.round(n.start_pm25)} → ${n.end_pm25 == null ? '—' : Math.round(n.end_pm25)}</td>
+    <td>${percent(n.reduction_pct)}</td><td>${n.qualified ? (n.half_minutes == null ? 'Not reached by 7 AM' : formatMinutes(n.half_minutes)) : '—'}</td>
+    <td>${n.qualified ? (n.pollution_rose ? 'Included · PM2.5 rose' : 'Included') : n.exclusion_reasons.join('; ')}</td></tr>`).join('');
+  const colors = ['#0a84ff', '#30d158', '#ff9f0a', '#ff453a', '#64d2ff', '#ff6482', '#a1a1aa'];
+  clearanceChart.data.datasets = valid.map((n, i) => ({
+    label: n.date, data: n.curve.map(p => ({ x: p.hour, y: p.percent })),
+    borderColor: colors[i % colors.length], borderWidth: 2, pointRadius: 0,
+    pointHoverRadius: 4, spanGaps: false, tension: 0, fill: false,
+  }));
+  clearanceChart.options = overnightCurveOpts();
+  clearanceChart.options.plugins.legend.display = valid.length <= 14;
+  clearanceChart.update('none');
+  overnightTrendChart.data.labels = shown.map(n => n.date);
+  overnightTrendChart.data.datasets = [{
+    label: 'Overnight PM2.5 reduction',
+    data: shown.map(n => n.qualified ? n.reduction_pct : null),
+    borderColor: '#0a84ff', pointRadius: 4, spanGaps: false, tension: 0,
+  }];
+  if (reference && shown.length) overnightTrendChart.data.datasets.push({
+    label: 'Fixed historical reference',
+    data: shown.map(() => reference.reduction_pct),
+    borderColor: '#30d158', borderDash: [6, 4], pointRadius: 0,
+  });
+  overnightTrendChart.update('none');
 }
 
-function updateCharts(rows, clearanceSummary) {
+function updateCharts(rows, summary) {
   const sorted = [...rows].sort((a, b) => a.ts - b.ts);
-  const pt = (k) => sorted.map(r => ({ x: new Date(r.ts * 1000), y: r[k] }));
-
-  pmChart.data.datasets[0].data = pt('pm1_0_atm');
-  pmChart.data.datasets[1].data = pt('pm2_5_atm');
-  pmChart.data.datasets[2].data = pt('pm10_atm');
+  const pt = k => sorted.map(r => ({ x: new Date(r.ts * 1000), y: r[k] }));
+  ['pm1_0_atm', 'pm2_5_atm', 'pm10_atm'].forEach((key, i) => pmChart.data.datasets[i].data = pt(key));
   pmChart.update('none');
-
-  cntChart.data.datasets[0].data = pt('cnt_0_3um');
-  cntChart.data.datasets[1].data = pt('cnt_0_5um');
-  cntChart.data.datasets[2].data = pt('cnt_1_0um');
-  cntChart.data.datasets[3].data = pt('cnt_2_5um');
-  cntChart.data.datasets[4].data = pt('cnt_5_0um');
+  ['cnt_0_3um', 'cnt_0_5um', 'cnt_1_0um', 'cnt_2_5um', 'cnt_5_0um'].forEach((key, i) => cntChart.data.datasets[i].data = pt(key));
   cntChart.update('none');
-
-  const runs = (clearanceSummary?.events || []).map(event => ({
-    startedAt: event.started_ts,
-    endedAt: event.ended_ts,
-    startValue: event.start_value,
-    minutes: event.minutes,
-  }));
-  const allHistory = currentHours == null;
-  const daily = (clearanceSummary?.daily || []).map(day => ({
-    x: new Date(`${day.day}T00:00:00+05:30`),
-    y: day.median_minutes,
-  }));
-  const chartPoints = allHistory ? daily : runs.map(run => ({ x: new Date(run.startedAt * 1000), y: run.minutes }));
-  clearanceChart.data.datasets[0].label = allHistory ? 'Daily median reduction' : 'Completed reduction';
-  clearanceChart.data.datasets[1].label = allHistory ? '5-day median' : '5-run median';
-  clearanceChart.data.datasets[0].data = chartPoints;
-  clearanceChart.data.datasets[1].data = allHistory ? rollingMedianPoints(chartPoints) : rollingMedianRuns(runs);
-  const threshold = clearanceSummary?.baseline_minutes == null ? null : clearanceSummary.baseline_minutes * 1.5;
-  clearanceChart.data.datasets[2].data = threshold == null || !chartPoints.length ? [] : [
-    { x: chartPoints[0]?.x, y: threshold },
-    { x: chartPoints.at(-1)?.x, y: threshold },
-  ];
-  clearanceChart.update('none');
-  renderPurifierPerformance(runs, clearanceSummary?.baseline_minutes ?? null);
+  renderOvernightPerformance(summary);
 }
 
 function syncIntervalOptions(deepSleepOn) {
@@ -1334,8 +1353,8 @@ function syncIntervalOptions(deepSleepOn) {
 async function fetchAll() {
   try {
     // Fetch enough records to cover the selected window at the current cadence.
-    // Raw charts stay bounded at 10,000 readings. The purifier chart retrieves
-    // compact daily summaries for the entire retained history when "All" is selected.
+    // Raw charts stay bounded; overnight history and its fixed reference are
+    // independent of this raw-chart range.
     const sampleSeconds = serverInterval && VALID_INTERVALS.includes(serverInterval)
       ? serverInterval
       : 30;
@@ -1345,19 +1364,16 @@ async function fetchAll() {
     const qs = currentHours == null
       ? `?limit=${historyLimit}`
       : `?hours=${currentHours}&limit=${historyLimit}`;
-    const clearanceQs = currentHours == null
-      ? `?overnight_only=${overnightClearanceOnly}`
-      : `?hours=${currentHours}&overnight_only=${overnightClearanceOnly}`;
     const [dataRes, cfgRes, clearanceRes, exposureRes] = await Promise.all([
       fetch('/api/data' + qs),
       fetch('/api/config'),
-      fetch('/api/clearance-summary' + clearanceQs),
+      fetch('/api/overnight-summary'),
       fetch('/api/data?hours=24&limit=10000'),
     ]);
     if (!dataRes.ok) throw new Error('data ' + dataRes.status);
     const rows = await dataRes.json();
     const cfg = cfgRes.ok ? await cfgRes.json() : {};
-    const clearanceSummary = clearanceRes.ok ? await clearanceRes.json() : { events: [], daily: [], baseline_minutes: null };
+    const clearanceSummary = clearanceRes.ok ? await clearanceRes.json() : null;
     const exposureRows = exposureRes.ok ? await exposureRes.json() : [];
     serverInterval = cfg.interval_sec ?? null;
     serverDeepSleep = cfg.deep_sleep_enabled ?? false;
@@ -1375,6 +1391,7 @@ async function fetchAll() {
     const exposure = pm25ExposureIllustration(exposureRows, serverInterval || sampleSeconds);
     renderCards(latest, exposure);
     updateCharts(rows, clearanceSummary);
+    if (!clearanceRes.ok) $('clearanceNote').textContent = 'Overnight history is temporarily unavailable. Refresh to retry.';
     $('rowCount').textContent = `${rows.length} reading${rows.length === 1 ? '' : 's'}`;
     if (latest) {
       const ageSec = Date.now() / 1000 - latest.ts;
@@ -1406,18 +1423,8 @@ $('rangeBtns').addEventListener('click', (ev) => {
   fetchAll();
 });
 
-/* ── Purifier clearance window — does not affect any other dashboard chart ── */
-$('clearanceWindowBtns').addEventListener('click', (ev) => {
-  const btn = ev.target.closest('button');
-  if (!btn) return;
-  overnightClearanceOnly = btn.dataset.clearanceWindow === 'overnight';
-  document.querySelectorAll('#clearanceWindowBtns button').forEach((item) => {
-    const active = item === btn;
-    item.classList.toggle('active', active);
-    item.setAttribute('aria-pressed', String(active));
-  });
-  fetchAll();
-});
+/* Overnight history selection is independent of the raw-chart time range. */
+$('overnightRange').addEventListener('change', () => renderOvernightPerformance(overnightSummary));
 
 /* ── Interval selector with confirm + auth ── */
 const fmtInterval = (s) => s >= 60 ? `${s / 60} min` : `${s} s`;

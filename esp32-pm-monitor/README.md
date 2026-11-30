@@ -105,9 +105,32 @@ lets the firmware reset a sensor that has stopped producing valid UART frames.
 > Tables are created automatically on first request. No manual DB setup needed.
 
 > The dashboard limits raw particle charts to 10,000 readings for responsiveness.
-> Its purifier-performance **All** view instead uses daily PM2.5 50%-reduction
-> summaries across the full retained history. The API backfills these summaries
-> once from the readings already retained when this version first starts.
+> Purifier performance uses completed **11 PM–7 AM Asia/Kolkata** nights,
+> independently of the raw-chart range. The night selector shows the latest 7,
+> latest 30, or all nights. Night summaries persist after raw readings expire.
+
+### Overnight purifier comparison
+
+`GET /api/overnight-summary` backfills completed nights from retained readings
+and saves compact summaries. Nights need at least seven observed hours, samples
+in both 11:00–11:15 PM and 6:45–7:00 AM windows, and starting PM2.5 of at least
+20 µg/m³. Gaps over five minutes do not count toward coverage. Ongoing nights
+never enter the comparison. Missing or excluded nights show their reasons.
+
+Overnight removal compares the medians in those two clock windows. Negative
+removal remains included. Time to 50% is the first observed reading at or below
+half the starting median after 11:15 PM, timed from 11 PM. It is not a fitted
+half-life; gaps can delay detection. Curves use 15-minute medians normalized to
+the starting median, with missing bins left as gaps.
+
+The earliest five qualifying nights form a frozen reference saved in `config`.
+The latest five later qualifying nights form a separate comparison cohort.
+Until both cohorts exist, the status says more history is needed. A 30% relative
+drop in median overnight removal flags reduced performance. This is a monitoring
+heuristic, not a validated HEPA replacement threshold or proof that the reference
+filter was healthy. Fan settings, room conditions and pre-filter loading can
+also change the result. Normalized curves and starting concentrations support
+review of those differences. Old `/api/clearance-summary` remains compatible.
 
 ---
 
