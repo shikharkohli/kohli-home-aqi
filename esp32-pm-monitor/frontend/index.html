@@ -403,6 +403,10 @@
   .aqi-context .health-note strong { color: var(--text); }
   .health-impact-title { color: var(--text); font-size: 15px; font-weight: 700; margin: 16px 0 4px; }
   .health-action { color: var(--text-2); font-size: 14px; line-height: 1.45; margin-top: 8px; }
+  .exposure-illustration { border-left: 3px solid var(--aqi-color, var(--accent)); margin-top: 16px; padding: 2px 0 2px 13px; }
+  .exposure-illustration-title { color: var(--text); font-size: 13px; font-weight: 700; }
+  .exposure-illustration p { color: var(--text-2); font-size: 14px; margin-top: 4px; }
+  .exposure-illustration .exposure-caveat { color: var(--muted); font-size: 12px; line-height: 1.4; margin-top: 7px; }
   .aqi-method { border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; line-height: 1.45; margin-top: 16px; padding-top: 12px; }
   .driver-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .driver-card { min-height: 145px; }
@@ -1000,7 +1004,41 @@ function cardHtml(label, value, unit, cat) {
     `;
   }
 
-function renderCards(latest) {
+function pm25ExposureIllustration(rows, sampleSeconds) {
+  const now = Date.now() / 1000;
+  const start = now - 24 * 60 * 60;
+  const maxObservedGap = Math.max(sampleSeconds * 2.5, 120);
+  const readings = [...rows]
+    .filter(row => Number.isFinite(row.ts) && Number.isFinite(row.pm2_5_atm) && row.ts <= now && row.ts >= start)
+    .sort((a, b) => a.ts - b.ts);
+  let coveredSeconds = 0;
+  let weightedPm25 = 0;
+  for (let index = 0; index < readings.length; index += 1) {
+    const reading = readings[index];
+    const nextTimestamp = readings[index + 1]?.ts ?? now;
+    const intervalStart = Math.max(start, reading.ts);
+    const intervalEnd = Math.min(now, nextTimestamp, reading.ts + maxObservedGap);
+    if (intervalEnd <= intervalStart) continue;
+    const seconds = intervalEnd - intervalStart;
+    coveredSeconds += seconds;
+    weightedPm25 += reading.pm2_5_atm * seconds;
+  }
+  if (coveredSeconds < 20 * 60 * 60) return null;
+  return {
+    averagePm25: weightedPm25 / coveredSeconds,
+    coverageHours: coveredSeconds / 3600,
+  };
+}
+
+function cigaretteEquivalentText(exposure) {
+  if (!exposure) {
+    return 'A 24-hour PM2.5 exposure comparison will appear after sufficient readings are collected.';
+  }
+  const cigarettes = exposure.averagePm25 / 22;
+  return `Your 24-hour average PM2.5 was ${Math.round(exposure.averagePm25)} µg/m³: roughly comparable to ${cigarettes.toFixed(1)} cigarettes’ worth of PM2.5 exposure over a day.`;
+}
+
+function renderCards(latest, exposure) {
   const pmCards = $('pmCards');
   const aqiSummary = $('aqiSummary');
   const driverCards = $('driverCards');
@@ -1046,6 +1084,11 @@ function renderCards(latest) {
         <div class="health-impact-title">Health impact at this level</div>
         <p class="health-note"><strong>${health.impact}</strong></p>
         <p class="health-action"><strong>Practical step:</strong> ${health.action}</p>
+        <div class="exposure-illustration">
+          <div class="exposure-illustration-title">24-hour PM2.5 exposure illustration</div>
+          <p>${cigaretteEquivalentText(exposure)}</p>
+          <div class="exposure-caveat">A rough population-level PM2.5 comparison, not an estimate of smoking or of your personal health risk. Uses Berkeley Earth’s 22 µg/m³-per-day rule of thumb.</div>
+        </div>
         <div class="aqi-method"><strong>India CPCB context:</strong> ${indiaHealthImpact(india?.key)} This is a current local measurement, not a personal medical assessment or exposure forecast.</div>
       </div>
   `;
@@ -1302,15 +1345,17 @@ async function fetchAll() {
     const clearanceQs = currentHours == null
       ? `?overnight_only=${overnightClearanceOnly}`
       : `?hours=${currentHours}&overnight_only=${overnightClearanceOnly}`;
-    const [dataRes, cfgRes, clearanceRes] = await Promise.all([
+    const [dataRes, cfgRes, clearanceRes, exposureRes] = await Promise.all([
       fetch('/api/data' + qs),
       fetch('/api/config'),
       fetch('/api/clearance-summary' + clearanceQs),
+      fetch('/api/data?hours=24&limit=10000'),
     ]);
     if (!dataRes.ok) throw new Error('data ' + dataRes.status);
     const rows = await dataRes.json();
     const cfg = cfgRes.ok ? await cfgRes.json() : {};
     const clearanceSummary = clearanceRes.ok ? await clearanceRes.json() : { events: [], daily: [], baseline_minutes: null };
+    const exposureRows = exposureRes.ok ? await exposureRes.json() : [];
     serverInterval = cfg.interval_sec ?? null;
     serverDeepSleep = cfg.deep_sleep_enabled ?? false;
     if (serverInterval && VALID_INTERVALS.includes(serverInterval)) {
@@ -1324,7 +1369,8 @@ async function fetchAll() {
       syncIntervalOptions(serverDeepSleep);
     }
     const latest = rows[0];
-    renderCards(latest);
+    const exposure = pm25ExposureIllustration(exposureRows, serverInterval || sampleSeconds);
+    renderCards(latest, exposure);
     updateCharts(rows, clearanceSummary);
     $('rowCount').textContent = `${rows.length} reading${rows.length === 1 ? '' : 's'}`;
     if (latest) {
