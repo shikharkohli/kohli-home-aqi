@@ -34,6 +34,7 @@ from typing import Dict, List, Optional
 from urllib.parse import urlparse
 
 import pg8000.dbapi
+from backend.overnight import load_overnight_summary
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
@@ -419,6 +420,15 @@ def get_clearance_summary(hours: Optional[float] = Query(None, gt=0), overnight_
     baseline_values = [event["minutes"] for event in events[:5]]
     baseline = _median(baseline_values) if len(baseline_values) == 5 else None
     return {"events": events, "daily": summaries, "baseline_minutes": baseline}
+
+
+@app.get("/api/overnight-summary")
+def get_overnight_summary():
+    conn = get_db()
+    try:
+        return load_overnight_summary(conn)
+    finally:
+        conn.close()
 
 
 @app.get("/api/config")
