@@ -1023,7 +1023,7 @@ function pm25ExposureIllustration(rows, sampleSeconds) {
     coveredSeconds += seconds;
     weightedPm25 += reading.pm2_5_atm * seconds;
   }
-  if (coveredSeconds < 20 * 60 * 60) return null;
+  if (coveredSeconds < 60 * 60) return null;
   return {
     averagePm25: weightedPm25 / coveredSeconds,
     coverageHours: coveredSeconds / 3600,
@@ -1032,9 +1032,12 @@ function pm25ExposureIllustration(rows, sampleSeconds) {
 
 function cigaretteEquivalentText(exposure) {
   if (!exposure) {
-    return 'A 24-hour PM2.5 exposure comparison will appear after sufficient readings are collected.';
+    return 'A PM2.5 exposure comparison will appear after at least one hour of readings is collected.';
   }
   const cigarettes = exposure.averagePm25 / 22;
+  if (exposure.coverageHours < 20) {
+    return `Based on ${exposure.coverageHours.toFixed(1)} hours observed in the last 24 hours, average PM2.5 was ${Math.round(exposure.averagePm25)} µg/m³. If the missing hours were similar, that is roughly comparable to ${cigarettes.toFixed(1)} cigarettes’ worth of PM2.5 exposure over a day.`;
+  }
   return `Your 24-hour average PM2.5 was ${Math.round(exposure.averagePm25)} µg/m³: roughly comparable to ${cigarettes.toFixed(1)} cigarettes’ worth of PM2.5 exposure over a day.`;
 }
 
@@ -1085,7 +1088,7 @@ function renderCards(latest, exposure) {
         <p class="health-note"><strong>${health.impact}</strong></p>
         <p class="health-action"><strong>Practical step:</strong> ${health.action}</p>
         <div class="exposure-illustration">
-          <div class="exposure-illustration-title">24-hour PM2.5 exposure illustration</div>
+          <div class="exposure-illustration-title">PM2.5 exposure illustration</div>
           <p>${cigaretteEquivalentText(exposure)}</p>
           <div class="exposure-caveat">A rough population-level PM2.5 comparison, not an estimate of smoking or of your personal health risk. Uses Berkeley Earth’s 22 µg/m³-per-day rule of thumb.</div>
         </div>
