@@ -7,6 +7,7 @@ Endpoints
   POST /api/data          ESP32 posts sensor readings   (X-API-Key required)
   GET  /api/data          Historical readings            (public)
   GET  /api/config        Current sampling interval      (public)
+  GET  /api/clearance-summary  Purifier reduction summaries (public)
   PUT  /api/config        Update config from dashboard   (Basic Auth required)
 
 Frontend
@@ -19,7 +20,7 @@ Environment variables
   API_KEY       Secret key header used by ESP32     (default: changeme)
   DASH_USER     Dashboard Basic Auth username        (default: admin)
   DASH_PASS     Dashboard Basic Auth password        (default: changeme)
-  MAX_RECORDS   Max rows kept in DB                  (default: 10000)
+  MAX_RECORDS   Max rows kept in DB                (default: 1000000)
 """
 
 import os
@@ -34,7 +35,7 @@ from urllib.parse import urlparse
 
 import pg8000.dbapi
 
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel, Field
@@ -51,7 +52,13 @@ DATABASE_URL = (
 API_KEY      = os.getenv("API_KEY",     "changeme")
 DASH_USER    = os.getenv("DASH_USER",   "admin")
 DASH_PASS    = os.getenv("DASH_PASS",   "changeme")
-MAX_RECORDS  = int(os.getenv("MAX_RECORDS", "10000"))
+MAX_RECORDS  = max(1, int(os.getenv("MAX_RECORDS", "1000000")))
+MAX_RAW_DATA_LIMIT = 10000
+CLEARANCE_WINDOW_SEC = 13 * 60 * 60
+CLEARANCE_MAX_SEC = 12 * 60 * 60
+CLEARANCE_MIN_START = 10
+CLEARANCE_FRACTION = 0.5
+CLEARANCE_HOME_OFFSET_SEC = 5.5 * 60 * 60  # Asia/Kolkata, no daylight saving
 
 # ─── Database ─────────────────────────────────────────────────────────────────
 def _conn_params(url: str) -> dict:
@@ -81,6 +88,70 @@ def get_db() -> pg8000.dbapi.Connection:
 def _as_dicts(cursor) -> List[Dict]:
     cols = [d[0] for d in cursor.description]
     return [dict(zip(cols, row)) for row in cursor.fetchall()]
+
+
+def _clearance_events(rows):
+    """Return completed 50%-reduction events from ascending (ts, pm2.5) rows."""
+    events = []
+    start_i = 1
+    while start_i < len(rows) - 1:
+        start_ts, start_value = rows[start_i]
+        previous = rows[start_i - 1][1]
+        following = rows[start_i + 1][1]
+        if start_value is None or previous is None or following is None:
+            start_i += 1
+            continue
+        if start_value < CLEARANCE_MIN_START or not (start_value >= previous and start_value > following):
+            start_i += 1
+            continue
+        target = start_value * CLEARANCE_FRACTION
+        completed = False
+        for end_i in range(start_i + 1, len(rows)):
+            before_ts, before_value = rows[end_i - 1]
+            end_ts, end_value = rows[end_i]
+            if end_ts - start_ts > CLEARANCE_MAX_SEC or end_value > start_value * 1.15:
+                break
+            if end_value <= target:
+                span = end_value - before_value
+                fraction = 1 if span == 0 else max(0, min(1, (target - before_value) / span))
+                ended_ts = before_ts + fraction * (end_ts - before_ts)
+                events.append((start_ts, ended_ts, start_value, (ended_ts - start_ts) / 60))
+                start_i = end_i
+                completed = True
+                break
+        if not completed:
+            start_i += 1
+    return events
+
+
+def _store_clearance_events(cur, rows):
+    for started_ts, ended_ts, start_value, minutes in _clearance_events(rows):
+        cur.execute(
+            """INSERT INTO clearance_events (started_ts, ended_ts, start_value, minutes)
+               VALUES (%s, %s, %s, %s) ON CONFLICT (started_ts) DO NOTHING""",
+            (started_ts, ended_ts, start_value, minutes),
+        )
+
+
+def _sync_recent_clearance_events(cur):
+    cur.execute(
+        "SELECT ts, pm2_5_atm FROM readings WHERE ts >= %s ORDER BY ts ASC",
+        (time.time() - CLEARANCE_WINDOW_SEC,),
+    )
+    _store_clearance_events(cur, cur.fetchall())
+
+
+def _is_overnight(ts: float) -> bool:
+    hour = int(((ts + CLEARANCE_HOME_OFFSET_SEC) % 86400) // 3600)
+    return hour >= 23 or hour < 7
+
+
+def _median(values):
+    if not values:
+        return None
+    ordered = sorted(values)
+    middle = len(ordered) // 2
+    return ordered[middle] if len(ordered) % 2 else (ordered[middle - 1] + ordered[middle]) / 2
 
 
 def init_db():
@@ -135,6 +206,19 @@ async def lifespan(app: FastAPI):
             "INSERT INTO config (key, value) VALUES ('deep_sleep_enabled', '0') "
             "ON CONFLICT (key) DO NOTHING"
         )
+        cur.execute("CREATE INDEX IF NOT EXISTS readings_ts_desc_idx ON readings (ts DESC)")
+        cur.execute("""CREATE TABLE IF NOT EXISTS clearance_events (
+            started_ts DOUBLE PRECISION PRIMARY KEY,
+            ended_ts DOUBLE PRECISION NOT NULL,
+            start_value DOUBLE PRECISION NOT NULL,
+            minutes DOUBLE PRECISION NOT NULL
+        )""")
+        cur.execute("CREATE INDEX IF NOT EXISTS clearance_events_ended_idx ON clearance_events (ended_ts DESC)")
+        cur.execute("SELECT value FROM config WHERE key = 'clearance_backfill_complete'")
+        if cur.fetchone() is None:
+            cur.execute("SELECT ts, pm2_5_atm FROM readings ORDER BY ts ASC")
+            _store_clearance_events(cur, cur.fetchall())
+            cur.execute("INSERT INTO config (key, value) VALUES ('clearance_backfill_complete', '1')")
         conn.commit()
         cur.close()
         conn.close()
@@ -242,13 +326,14 @@ def post_data(reading: Reading):
                 reading.cnt_2_5um, reading.cnt_5_0um, reading.cnt_10um,
             ),
         )
-        # Keep only the most recent MAX_RECORDS rows
+        # Keep only the most recently inserted MAX_RECORDS rows.  The primary
+        # key makes this bounded deletion far cheaper than sorting every row.
         cur.execute(
-            """DELETE FROM readings WHERE id NOT IN (
-                   SELECT id FROM readings ORDER BY ts DESC LIMIT %s
-               )""",
+            "DELETE FROM readings WHERE id <= (SELECT COALESCE(MAX(id), 0) - %s FROM readings)",
             (MAX_RECORDS,),
         )
+        _sync_recent_clearance_events(cur)
+        cur.execute("DELETE FROM clearance_events WHERE started_ts < (SELECT COALESCE(MIN(ts), 0) FROM readings)")
         conn.commit()
         # Fetch config on same connection — no race, single round-trip
         cur.execute("SELECT key, value FROM config WHERE key IN ('interval_sec', 'deep_sleep_enabled')")
@@ -264,7 +349,7 @@ def post_data(reading: Reading):
 
 
 @app.get("/api/data")
-def get_data(limit: int = 500, hours: Optional[float] = None):
+def get_data(limit: int = Query(500, ge=1, le=MAX_RAW_DATA_LIMIT), hours: Optional[float] = Query(None, gt=0)):
     conn = get_db()
     try:
         cur = conn.cursor()
@@ -303,6 +388,37 @@ def get_data(limit: int = 500, hours: Optional[float] = None):
         }
         for r in rows
     ]
+
+
+@app.get("/api/clearance-summary")
+def get_clearance_summary(hours: Optional[float] = Query(None, gt=0), overnight_only: bool = False):
+    conn = get_db()
+    try:
+        cur = conn.cursor()
+        if hours is None:
+            cur.execute("SELECT started_ts, ended_ts, start_value, minutes FROM clearance_events ORDER BY started_ts ASC")
+        else:
+            cur.execute(
+                "SELECT started_ts, ended_ts, start_value, minutes FROM clearance_events WHERE ended_ts >= %s ORDER BY started_ts ASC",
+                (time.time() - hours * 3600,),
+            )
+        events = [dict(zip(("started_ts", "ended_ts", "start_value", "minutes"), row)) for row in cur.fetchall()]
+        cur.close()
+    finally:
+        conn.close()
+    if overnight_only:
+        events = [event for event in events if _is_overnight(event["started_ts"]) and _is_overnight(event["ended_ts"])]
+    daily: Dict[str, List[float]] = {}
+    for event in events:
+        day = datetime.fromtimestamp(event["started_ts"] + CLEARANCE_HOME_OFFSET_SEC, tz=timezone.utc).date().isoformat()
+        daily.setdefault(day, []).append(event["minutes"])
+    summaries = [
+        {"day": day, "median_minutes": _median(values), "run_count": len(values)}
+        for day, values in daily.items()
+    ]
+    baseline_values = [event["minutes"] for event in events[:5]]
+    baseline = _median(baseline_values) if len(baseline_values) == 5 else None
+    return {"events": events, "daily": summaries, "baseline_minutes": baseline}
 
 
 @app.get("/api/config")

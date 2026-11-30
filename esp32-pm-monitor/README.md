@@ -98,11 +98,16 @@ lets the firmware reset a sensor that has stopped producing valid UART frames.
    | `API_KEY` | random string — `openssl rand -hex 16` |
    | `DASH_USER` | `admin` (or your choice) |
    | `DASH_PASS` | strong password |
-   | `MAX_RECORDS` | `10000` |
+   | `MAX_RECORDS` | `1000000` (about 347 days at a 30-second interval) |
 
 5. Deploy. Your URL: `https://<project>.vercel.app`
 
 > Tables are created automatically on first request. No manual DB setup needed.
+
+> The dashboard limits raw particle charts to 10,000 readings for responsiveness.
+> Its purifier-performance **All** view instead uses daily PM2.5 50%-reduction
+> summaries across the full retained history. The API backfills these summaries
+> once from the readings already retained when this version first starts.
 
 ---
 

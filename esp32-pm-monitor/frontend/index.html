@@ -1161,9 +1161,6 @@ function initCharts() {
   });
 }
 
-const CLEARANCE_FRACTION = 0.5;
-const CLEARANCE_MIN_START = 10;
-const CLEARANCE_MAX_SECONDS = 12 * 60 * 60;
 const CLEARANCE_TREND_RUNS = 5;
 
 function median(values) {
@@ -1182,81 +1179,20 @@ function formatMinutes(minutes) {
   return remainder ? `${hours}h ${remainder}m` : `${hours}h`;
 }
 
-// A run begins at an indoor local PM2.5 peak and ends when that reading falls
-// by 50%. This is an observed clearance proxy; it deliberately uses no outdoor
-// data or outdoor/indoor comparison.
-function findClearanceRuns(rows) {
-  const readings = [...rows]
-    .filter(r => Number.isFinite(r.ts) && Number.isFinite(r.pm2_5_atm))
-    .sort((a, b) => a.ts - b.ts)
-    .map(r => ({ ts: r.ts, value: r.pm2_5_atm }));
-  const runs = [];
-
-  for (let startIndex = 1; startIndex < readings.length - 1;) {
-    const start = readings[startIndex];
-    const previous = readings[startIndex - 1];
-    const next = readings[startIndex + 1];
-    const isLocalPeak = start.value >= previous.value && start.value > next.value;
-    if (!isLocalPeak || start.value < CLEARANCE_MIN_START) {
-      startIndex += 1;
-      continue;
-    }
-
-    const target = start.value * CLEARANCE_FRACTION;
-    let completed = false;
-    for (let endIndex = startIndex + 1; endIndex < readings.length; endIndex += 1) {
-      const before = readings[endIndex - 1];
-      const end = readings[endIndex];
-      const elapsedSeconds = end.ts - start.ts;
-      if (elapsedSeconds > CLEARANCE_MAX_SECONDS) break;
-      // A new substantially higher peak starts a different cleaning run.
-      if (end.value > start.value * 1.15) break;
-      if (end.value <= target) {
-        const span = end.value - before.value;
-        const crossingFraction = span === 0 ? 1 : (target - before.value) / span;
-        const crossedAt = before.ts + Math.max(0, Math.min(1, crossingFraction)) * (end.ts - before.ts);
-        runs.push({
-          startedAt: start.ts,
-          endedAt: crossedAt,
-          startValue: start.value,
-          minutes: (crossedAt - start.ts) / 60,
-        });
-        startIndex = endIndex;
-        completed = true;
-        break;
-      }
-    }
-    if (!completed) startIndex += 1;
-  }
-  return runs;
-}
-
 function rollingMedianRuns(runs) {
   return runs.map((run, index) => {
     const windowStart = Math.max(0, index - CLEARANCE_TREND_RUNS + 1);
     return { x: new Date(run.startedAt * 1000), y: median(runs.slice(windowStart, index + 1).map(item => item.minutes)) };
   });
 }
-
-function replacementThreshold(runs) {
-  if (runs.length < CLEARANCE_TREND_RUNS * 2) return null;
-  const baseline = median(runs.slice(0, CLEARANCE_TREND_RUNS).map(run => run.minutes));
-  return baseline * 1.5;
+function rollingMedianPoints(points) {
+  return points.map((point, index) => {
+    const windowStart = Math.max(0, index - CLEARANCE_TREND_RUNS + 1);
+    return { x: point.x, y: median(points.slice(windowStart, index + 1).map(item => item.y)) };
+  });
 }
 
-function isOvernightClearanceTime(timestamp) {
-  const hour = new Date(timestamp * 1000).getHours();
-  return hour >= 23 || hour < 7;
-}
-
-function filterClearanceRuns(runs) {
-  if (!overnightClearanceOnly) return runs;
-  return runs.filter(run =>
-    isOvernightClearanceTime(run.startedAt) && isOvernightClearanceTime(run.endedAt)
-  );
-}
-
-function renderPurifierPerformance(runs) {
+function renderPurifierPerformance(runs, baselineMinutes) {
   const scope = overnightClearanceOnly ? 'overnight ' : '';
   const latest = runs.at(-1);
   const recent = runs.slice(-CLEARANCE_TREND_RUNS);
@@ -1266,15 +1202,14 @@ function renderPurifierPerformance(runs) {
     : `No completed ${scope}reductions yet`;
   $('clearanceLatest').textContent = latest ? formatMinutes(latest.minutes) : '—';
   $('clearanceLatestDetail').textContent = latest
-    ? `From ${Math.round(latest.startValue)} to ${Math.round(latest.startValue * CLEARANCE_FRACTION)} µg/m³.`
+    ? `From ${Math.round(latest.startValue)} to ${Math.round(latest.startValue * 0.5)} µg/m³.`
     : 'A completed PM2.5 decline will appear here.';
   $('clearanceTypical').textContent = recentMedian == null ? '—' : formatMinutes(recentMedian);
   $('clearanceTypicalDetail').textContent = recent.length
     ? `Median of the latest ${recent.length} completed run${recent.length === 1 ? '' : 's'}.`
     : 'Median of the recent completed runs.';
 
-  const threshold = replacementThreshold(runs);
-  if (threshold == null) {
+  if (baselineMinutes == null) {
     $('clearanceChange').textContent = '—';
     $('clearanceChangeDetail').textContent = `Need ${CLEARANCE_TREND_RUNS * 2} completed runs for a baseline.`;
     $('clearanceNote').textContent = overnightClearanceOnly
@@ -1283,11 +1218,10 @@ function renderPurifierPerformance(runs) {
     return;
   }
 
-  const baseline = threshold / 1.5;
-  const change = ((recentMedian - baseline) / baseline) * 100;
+  const change = ((recentMedian - baselineMinutes) / baselineMinutes) * 100;
   const direction = change > 0 ? 'slower' : 'faster';
   $('clearanceChange').textContent = `${Math.abs(Math.round(change))}% ${direction}`;
-  $('clearanceChangeDetail').textContent = `Latest ${CLEARANCE_TREND_RUNS}-run median vs first ${CLEARANCE_TREND_RUNS}.`;
+  $('clearanceChangeDetail').textContent = `Latest ${CLEARANCE_TREND_RUNS}-run median vs the first ${CLEARANCE_TREND_RUNS} completed runs.`;
   $('clearanceNote').textContent = change >= 50
     ? 'Clearance is persistently slower than this range’s baseline. Check purifier speed, seals, and the pre-filter; if comparable runs stay this slow, a HEPA replacement is worth considering.'
     : overnightClearanceOnly
@@ -1295,7 +1229,7 @@ function renderPurifierPerformance(runs) {
       : 'This uses only PM2.5 readings from this monitor. Keep purifier setting, doors, and major particle sources similar when comparing runs.';
 }
 
-function updateCharts(rows) {
+function updateCharts(rows, clearanceSummary) {
   const sorted = [...rows].sort((a, b) => a.ts - b.ts);
   const pt = (k) => sorted.map(r => ({ x: new Date(r.ts * 1000), y: r[k] }));
 
@@ -1311,16 +1245,29 @@ function updateCharts(rows) {
   cntChart.data.datasets[4].data = pt('cnt_5_0um');
   cntChart.update('none');
 
-  const runs = filterClearanceRuns(findClearanceRuns(sorted));
-  clearanceChart.data.datasets[0].data = runs.map(run => ({ x: new Date(run.startedAt * 1000), y: run.minutes }));
-  clearanceChart.data.datasets[1].data = rollingMedianRuns(runs);
-  const threshold = replacementThreshold(runs);
-  clearanceChart.data.datasets[2].data = threshold == null ? [] : [
-    { x: new Date(runs[0].startedAt * 1000), y: threshold },
-    { x: new Date(runs.at(-1).startedAt * 1000), y: threshold },
+  const runs = (clearanceSummary?.events || []).map(event => ({
+    startedAt: event.started_ts,
+    endedAt: event.ended_ts,
+    startValue: event.start_value,
+    minutes: event.minutes,
+  }));
+  const allHistory = currentHours == null;
+  const daily = (clearanceSummary?.daily || []).map(day => ({
+    x: new Date(`${day.day}T00:00:00+05:30`),
+    y: day.median_minutes,
+  }));
+  const chartPoints = allHistory ? daily : runs.map(run => ({ x: new Date(run.startedAt * 1000), y: run.minutes }));
+  clearanceChart.data.datasets[0].label = allHistory ? 'Daily median reduction' : 'Completed reduction';
+  clearanceChart.data.datasets[1].label = allHistory ? '5-day median' : '5-run median';
+  clearanceChart.data.datasets[0].data = chartPoints;
+  clearanceChart.data.datasets[1].data = allHistory ? rollingMedianPoints(chartPoints) : rollingMedianRuns(runs);
+  const threshold = clearanceSummary?.baseline_minutes == null ? null : clearanceSummary.baseline_minutes * 1.5;
+  clearanceChart.data.datasets[2].data = threshold == null || !chartPoints.length ? [] : [
+    { x: chartPoints[0]?.x, y: threshold },
+    { x: chartPoints.at(-1)?.x, y: threshold },
   ];
   clearanceChart.update('none');
-  renderPurifierPerformance(runs);
+  renderPurifierPerformance(runs, clearanceSummary?.baseline_minutes ?? null);
 }
 
 function syncIntervalOptions(deepSleepOn) {
@@ -1341,8 +1288,8 @@ function syncIntervalOptions(deepSleepOn) {
 async function fetchAll() {
   try {
     // Fetch enough records to cover the selected window at the current cadence.
-    // The backend retains at most 10,000 readings, which supports three days at
-    // the dashboard's fastest 30-second interval with room for brief outages.
+    // Raw charts stay bounded at 10,000 readings. The purifier chart retrieves
+    // compact daily summaries for the entire retained history when "All" is selected.
     const sampleSeconds = serverInterval && VALID_INTERVALS.includes(serverInterval)
       ? serverInterval
       : 30;
@@ -1352,13 +1299,18 @@ async function fetchAll() {
     const qs = currentHours == null
       ? `?limit=${historyLimit}`
       : `?hours=${currentHours}&limit=${historyLimit}`;
-    const [dataRes, cfgRes] = await Promise.all([
+    const clearanceQs = currentHours == null
+      ? `?overnight_only=${overnightClearanceOnly}`
+      : `?hours=${currentHours}&overnight_only=${overnightClearanceOnly}`;
+    const [dataRes, cfgRes, clearanceRes] = await Promise.all([
       fetch('/api/data' + qs),
       fetch('/api/config'),
+      fetch('/api/clearance-summary' + clearanceQs),
     ]);
     if (!dataRes.ok) throw new Error('data ' + dataRes.status);
     const rows = await dataRes.json();
     const cfg = cfgRes.ok ? await cfgRes.json() : {};
+    const clearanceSummary = clearanceRes.ok ? await clearanceRes.json() : { events: [], daily: [], baseline_minutes: null };
     serverInterval = cfg.interval_sec ?? null;
     serverDeepSleep = cfg.deep_sleep_enabled ?? false;
     if (serverInterval && VALID_INTERVALS.includes(serverInterval)) {
@@ -1373,7 +1325,7 @@ async function fetchAll() {
     }
     const latest = rows[0];
     renderCards(latest);
-    updateCharts(rows);
+    updateCharts(rows, clearanceSummary);
     $('rowCount').textContent = `${rows.length} reading${rows.length === 1 ? '' : 's'}`;
     if (latest) {
       const ageSec = Date.now() / 1000 - latest.ts;
