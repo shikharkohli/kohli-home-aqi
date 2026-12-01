@@ -417,6 +417,10 @@
   .driver-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .driver-card { min-height: 145px; }
   .driver-card.primary-driver { box-shadow: 0 0 0 1px var(--aqi-color, var(--accent)), var(--shadow); }
+  .aqi-score .driver-grid { grid-template-columns: 1fr; margin: 16px 0 0; }
+  .aqi-score .driver-card { min-height: 0; padding: 14px; }
+  .aqi-score .driver-value { font-size: 26px; }
+  .aqi-score .driver-aqi { font-size: 12px; }
   .driver-value { font-size: 30px; font-weight: 650; letter-spacing: -0.035em; line-height: 1.05; margin-top: 8px; }
   .driver-unit { color: var(--muted); font-size: 13px; font-weight: 400; margin-left: 3px; }
   .driver-aqi { color: var(--text-2); font-size: 14px; margin-top: 10px; }
@@ -717,9 +721,6 @@
       <p>Once the sensor reports data, this view will identify the particle level driving the AQI and put the result in context.</p>
     </div>
   </section>
-
-  <h2 class="section-label">Particles driving your AQI</h2>
-  <div class="grid driver-grid" id="driverCards"></div>
 
   <h2 class="section-label">Additional particle reading</h2>
   <div class="grid additional-grid" id="pmCards"></div>
@@ -1051,13 +1052,11 @@ function cigaretteEquivalentText(exposure) {
 function renderCards(latest, exposure) {
   const pmCards = $('pmCards');
   const aqiSummary = $('aqiSummary');
-  const driverCards = $('driverCards');
   if (!latest) {
     aqiSummary.innerHTML = `
       <div class="aqi-score"><div class="aqi-eyebrow">Current AQI</div><div class="aqi-number">—</div><div class="aqi-status">Waiting for a reading</div></div>
       <div class="aqi-context"><div class="driver-kicker">What this means</div><h2>No air-quality reading yet</h2><p>Power on the ESP32 and wait for the sensor to complete its warm-up.</p></div>
     `;
-    driverCards.innerHTML = '';
     pmCards.innerHTML = '<div class="empty">No readings yet.</div>';
     return;
   }
@@ -1070,7 +1069,6 @@ function renderCards(latest, exposure) {
   const health = healthContext(us?.key);
   const color = us?.key ? `var(--${us.key})` : 'var(--accent)';
   aqiSummary.style.setProperty('--aqi-color', color);
-  driverCards.style.setProperty('--aqi-color', color);
   aqiSummary.innerHTML = `
       <div class="aqi-score">
         <div class="aqi-eyebrow">Current AQI · two standards</div>
@@ -1087,6 +1085,10 @@ function renderCards(latest, exposure) {
           </div>
         </div>
         <div class="aqi-scale">Both calculated from PM2.5 and PM10</div>
+        <div class="grid driver-grid" id="driverCards" role="group" aria-label="Particles driving your AQI">
+          ${driverCard('PM2.5', pm25, subIndex(pm25, US_PM25), subIndex(pm25, IN_PM25), driver.name === 'PM2.5')}
+          ${driverCard('PM10', pm10, subIndex(pm10, US_PM10), subIndex(pm10, IN_PM10), driver.name === 'PM10')}
+        </div>
       </div>
       <div class="aqi-context">
         <div class="driver-kicker">What is driving it</div>
@@ -1102,8 +1104,6 @@ function renderCards(latest, exposure) {
         <div class="aqi-method"><strong>India CPCB context:</strong> ${indiaHealthImpact(india?.key)} This is a current local measurement, not a personal medical assessment or exposure forecast.</div>
       </div>
   `;
-  driverCards.innerHTML = driverCard('PM2.5', pm25, subIndex(pm25, US_PM25), subIndex(pm25, IN_PM25), driver.name === 'PM2.5') +
-    driverCard('PM10', pm10, subIndex(pm10, US_PM10), subIndex(pm10, IN_PM10), driver.name === 'PM10');
   pmCards.innerHTML = `<div class="card">${cardHtml('PM1.0', pm1, 'µg/m³', pmCategory('pm1', pm1))}</div>`;
 }
 
