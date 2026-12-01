@@ -38,6 +38,7 @@ from backend.overnight import load_overnight_summary
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel, Field
 
@@ -296,6 +297,8 @@ class ConfigUpdate(BaseModel):
 
 
 # ─── Routes ───────────────────────────────────────────────────────────────────
+
+app.mount("/assets", StaticFiles(directory=FRONTEND_DIR / "assets"), name="frontend-assets")
 
 @app.get("/api/health")
 def health():
