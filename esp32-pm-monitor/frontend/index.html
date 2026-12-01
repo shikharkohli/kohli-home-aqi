@@ -44,10 +44,6 @@
     <a href="#top">Overview</a><a href="#concentration">History</a><a href="#overnight">Purifier</a>
   </nav>
   <div class="header-right">
-    <div class="status">
-      <span class="dot" id="statusDot"></span>
-      <span id="statusText">Loading…</span>
-    </div>
     <button class="btn btn--secondary theme-btn" id="themeBtn" aria-label="Toggle theme" title="Toggle theme">
       <span id="themeIcon">◐</span>
     </button>
@@ -62,6 +58,12 @@
    <div class="frame hero__window" data-moment="cursor-spotlight" data-moment-opts='{"grid":false,"radius":420}'>
    <div class="app-frame">
     <div class="app-bar"><span>Indoor air · current reading</span><a class="btn btn--secondary" href="#overnight">See overnight performance</a></div>
+    <div class="reading-freshness" aria-label="Reading freshness">
+      <span class="dot" id="statusDot" aria-hidden="true"></span>
+      <span id="statusText" role="status">Loading…</span>
+      <span aria-hidden="true">·</span>
+      <time id="readingAge">Waiting for the latest reading</time>
+    </div>
     <div class="aqi-brief" id="aqiSummary" aria-live="polite" aria-label="Current air quality summary">
      <div class="aqi-score"><div class="aqi-eyebrow">Current AQI</div><div class="aqi-number">—</div><div class="aqi-status">Waiting for a reading</div></div>
      <div class="aqi-context"><div class="context-title">Connecting to your sensor</div><p>Readings refresh every 15 seconds.</p></div>
@@ -208,6 +210,9 @@ let serverInterval = null; // last known from server
 let pendingInterval = null;
 let serverDeepSleep = null;
 let overnightSummary = null;
+let latestReadingTs = null;
+let hasFetchedReading = false;
+let readingConnectionError = false;
 const MIN_DEEP_SLEEP_INTERVAL = 120;
 
 const $ = (id) => document.getElementById(id);
@@ -312,15 +317,45 @@ function combineAqi(pm25, pm10, table25, table10) {
 
 function setStatus(state, text) {
   $('statusDot').className = 'dot ' + state;
-  $('statusText').textContent = text;
+  if ($('statusText').textContent !== text) $('statusText').textContent = text;
 }
 
 function formatRelative(ageSec) {
   if (ageSec < 5)    return 'just now';
-  if (ageSec < 60)   return `${Math.round(ageSec)} s ago`;
-  if (ageSec < 3600) return `${Math.round(ageSec / 60)} min ago`;
-  if (ageSec < 86400) return `${Math.round(ageSec / 3600)} h ago`;
-  return `${Math.round(ageSec / 86400)} d ago`;
+  if (ageSec < 60)   return `${Math.floor(ageSec)} s ago`;
+  if (ageSec < 3600) return `${Math.floor(ageSec / 60)} min ago`;
+  if (ageSec < 86400) {
+    const minutes = Math.floor(ageSec / 60) % 60;
+    return `${Math.floor(ageSec / 3600)} h${minutes ? ` ${minutes} min` : ''} ago`;
+  }
+  const hours = Math.floor(ageSec / 3600) % 24;
+  return `${Math.floor(ageSec / 86400)} d${hours ? ` ${hours} h` : ''} ago`;
+}
+
+function updateFreshness() {
+  const age = $('readingAge');
+  if (!Number.isFinite(latestReadingTs)) {
+    setStatus(readingConnectionError ? 'error' : 'stale',
+      readingConnectionError ? 'Connection error' : hasFetchedReading ? 'No readings' : 'Loading…');
+    age.textContent = readingConnectionError ? 'Last reading unavailable'
+      : hasFetchedReading ? 'Waiting for sensor data' : 'Waiting for the latest reading';
+    age.removeAttribute('datetime');
+    age.removeAttribute('title');
+    return;
+  }
+  const ageSec = Math.max(0, Date.now() / 1000 - latestReadingTs);
+  const staleAfter = (serverInterval || 1800) * 2;
+  const stale = ageSec >= staleAfter;
+  const label = readingConnectionError
+    ? stale ? 'Stale · connection error' : 'Connection error'
+    : stale ? 'Stale' : 'Live';
+  setStatus(readingConnectionError ? 'error' : stale ? 'stale' : 'live', label);
+  const text = `Last reading ${formatRelative(ageSec)}`;
+  if (age.textContent !== text) age.textContent = text;
+  const when = new Date(latestReadingTs * 1000);
+  age.dateTime = when.toISOString();
+  age.title = when.toLocaleString();
+  $('statusText').title = `Stale after ${staleAfter / 60} minutes without a new reading (twice the sampling interval).`;
 }
 
 function cardHtml(label, value, unit, cat) {
@@ -739,18 +774,21 @@ async function fetchAll() {
     const qs = currentHours == null
       ? `?limit=${historyLimit}`
       : `?hours=${currentHours}&limit=${historyLimit}`;
-    const [dataRes, cfgRes, clearanceRes, exposureRes] = await Promise.all([
+    const [dataRes, cfgRes, clearanceRes, exposureRes, latestRes] = await Promise.all([
       fetch('/api/data' + qs),
       fetch('/api/config'),
       fetch('/api/overnight-summary'),
       fetch('/api/data?hours=24&limit=10000'),
+      fetch('/api/data?limit=1'),
     ]);
     if (!dataRes.ok) throw new Error('data ' + dataRes.status);
+    if (!latestRes.ok) throw new Error('latest reading ' + latestRes.status);
     const rows = await dataRes.json();
+    const latestRows = await latestRes.json();
     const cfg = cfgRes.ok ? await cfgRes.json() : {};
     const clearanceSummary = clearanceRes.ok ? await clearanceRes.json() : null;
     const exposureRows = exposureRes.ok ? await exposureRes.json() : [];
-    serverInterval = cfg.interval_sec ?? null;
+    serverInterval = cfg.interval_sec ?? serverInterval;
     serverDeepSleep = cfg.deep_sleep_enabled ?? false;
     if (serverInterval && VALID_INTERVALS.includes(serverInterval)) {
       const sel = $('intervalSelect');
@@ -762,27 +800,29 @@ async function fetchAll() {
       $('deepSleepCheck').checked = serverDeepSleep;
       syncIntervalOptions(serverDeepSleep);
     }
-    const latest = rows[0];
+    // Current AQI and freshness must not depend on the selected history window.
+    const latest = latestRows[0];
+    latestReadingTs = Number.isFinite(latest?.ts) ? latest.ts : null;
+    hasFetchedReading = true;
+    readingConnectionError = false;
     const exposure = pm25ExposureIllustration(exposureRows, serverInterval || sampleSeconds);
     renderCards(latest, exposure);
     updateCharts(rows, clearanceSummary);
     if (!clearanceRes.ok) $('clearanceNote').textContent = 'Overnight history is temporarily unavailable. Refresh to retry.';
     $('rowCount').textContent = `${rows.length} reading${rows.length === 1 ? '' : 's'}`;
     if (latest) {
-      const ageSec = Date.now() / 1000 - latest.ts;
-      const expected = (cfg.interval_sec || 1800) * 2;
-      const live = ageSec < expected;
-      setStatus(live ? 'live' : 'stale', live ? 'Live' : 'Stale');
       const when = new Date(latest.ts * 1000).toLocaleString();
       $('lastSeen').textContent = 'Last reading ' + when;
       $('headerSub').textContent =
-        `PM2.5 ${latest.pm2_5_atm} µg/m³ · ${formatRelative(ageSec)}`;
+        `PM2.5 ${latest.pm2_5_atm} µg/m³`;
     } else {
-      setStatus('stale', 'Waiting for data');
+      $('lastSeen').textContent = 'No data yet';
       $('headerSub').textContent = 'No readings yet';
     }
+    updateFreshness();
   } catch (e) {
-    setStatus('error', 'Connection error');
+    readingConnectionError = true;
+    updateFreshness();
     console.error(e);
   }
 }
@@ -975,6 +1015,7 @@ initCharts();
 restyleCharts();
 fetchAll();
 setInterval(fetchAll, REFRESH_MS);
+setInterval(updateFreshness, 1000);
 </script>
 </body>
 </html>

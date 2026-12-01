@@ -107,6 +107,10 @@ main > .hero:has(details[open]),main > .evidence-section:has(details[open]) { he
 .app-frame { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); overflow: hidden; }
 .app-bar { padding: 8px 32px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 13px; }
 .app-bar a { min-height: 44px; font-size: 14px; color: var(--accent); }
+.reading-freshness { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 48px; padding: 12px 32px; border-bottom: 1px solid var(--border); font-size: 14px; color: var(--text-2); }
+.reading-freshness .dot { flex: 0 0 8px; }
+.reading-freshness #statusText { font-weight: 500; }
+.reading-freshness time { color: var(--muted); }
 .aqi-brief { display: grid; grid-template-columns: 1fr 1fr; gap: 0; min-height: 486px; background: transparent; border: 0; border-radius: 0; box-shadow: none; margin: 0; overflow: visible; }
 .aqi-score { padding: 32px; border: 0; border-right: 1px solid var(--border); background: transparent; }
 .aqi-eyebrow,.driver-kicker,.purifier-kicker,.purifier-label,.aqi-metric-label,.section-index { font-size: 13px; font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--muted); }
@@ -231,6 +235,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible,su
  .hero .hero__window { padding: 8px; }
  .app-bar { padding: 12px 16px; font-size: 13px; }
  .app-bar a { display: none; }
+ .reading-freshness { padding-inline: 16px; }
  .aqi-score,.aqi-context { padding: 24px 16px; }
  .aqi-score { min-height: 450px; }
  .aqi-context { min-height: 520px; }
