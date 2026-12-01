@@ -775,11 +775,6 @@
     </details>
   </div>
 
-  <div class="chart-wrap">
-    <h2>Particle counts (per 0.1L)</h2>
-    <div class="chart-canvas"><canvas id="cntChart"></canvas></div>
-  </div>
-
   <div class="meta">
     <span id="lastSeen">No data yet</span>
     <span id="rowCount"></span>
@@ -818,7 +813,7 @@
 const REFRESH_MS = 15000;
 const VALID_INTERVALS = [30, 60, 900, 1800];
 let currentHours = 24;
-let pmChart, cntChart, clearanceChart, overnightTrendChart;
+let pmChart, clearanceChart, overnightTrendChart;
 let serverInterval = null; // last known from server
 let pendingInterval = null;
 let serverDeepSleep = null;
@@ -1167,7 +1162,7 @@ function chartOpts(yLabel) {
   };
 }
 function restyleCharts() {
-  for (const ch of [pmChart, cntChart, clearanceChart, overnightTrendChart]) {
+  for (const ch of [pmChart, clearanceChart, overnightTrendChart]) {
     if (!ch) continue;
     const yLabel = ch.options.scales.y.title.text;
     ch.options = ch === clearanceChart ? overnightCurveOpts()
@@ -1185,17 +1180,6 @@ function initCharts() {
       buildLine('PM10',  '#f87171'),
     ]},
     options: chartOpts('µg/m³'),
-  });
-  cntChart = new Chart($('cntChart'), {
-    type: 'line',
-    data: { datasets: [
-      buildLine('>0.3µm', '#34d399'),
-      buildLine('>0.5µm', '#4f8ef7'),
-      buildLine('>1.0µm', '#fbbf24'),
-      buildLine('>2.5µm', '#f87171'),
-      buildLine('>5.0µm', '#a78bfa'),
-    ]},
-    options: chartOpts('count / 0.1L'),
   });
   clearanceChart = new Chart($('clearanceChart'), {
     type: 'line', data: { datasets: [] }, options: overnightCurveOpts(),
@@ -1330,8 +1314,6 @@ function updateCharts(rows, summary) {
   const pt = k => sorted.map(r => ({ x: new Date(r.ts * 1000), y: r[k] }));
   ['pm1_0_atm', 'pm2_5_atm', 'pm10_atm'].forEach((key, i) => pmChart.data.datasets[i].data = pt(key));
   pmChart.update('none');
-  ['cnt_0_3um', 'cnt_0_5um', 'cnt_1_0um', 'cnt_2_5um', 'cnt_5_0um'].forEach((key, i) => cntChart.data.datasets[i].data = pt(key));
-  cntChart.update('none');
   renderOvernightPerformance(summary);
 }
 
