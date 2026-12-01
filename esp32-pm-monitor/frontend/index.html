@@ -1,698 +1,92 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-type="software" data-radius="round" data-buttons="tonal" data-motion>
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)" />
-<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+<meta name="theme-color" content="#f7f9fb" media="(prefers-color-scheme: light)" />
+<meta name="theme-color" content="#0f151a" media="(prefers-color-scheme: dark)" />
 <title>Kohli Home AQI</title>
+<meta name="page-type" content="software" />
+<meta name="site-kind" content="software" />
+<meta name="description" content="Live indoor air quality and overnight PM2.5 reduction at Kohli Home." />
+<meta property="og:title" content="Kohli Home AQI" />
+<meta property="og:description" content="Indoor readings and overnight purifier performance." />
+<meta property="og:type" content="website" />
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Gabarito:wght@400..700&family=Figtree:wght@400..600&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet" />
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
-<style>
-  /* ── Apple-style design tokens ───────────────────────────────────────────── */
-  :root, [data-theme="light"] {
-    --bg:           #f2f2f7;   /* systemGroupedBackground */
-    --surface:      #ffffff;   /* secondarySystemGroupedBackground */
-    --surface-2:    #e5e5ea;   /* fill */
-    --border:       rgba(60,60,67,0.12);
-    --separator:    rgba(60,60,67,0.18);
-    --text:         #000000;   /* label */
-    --text-2:       rgba(60,60,67,0.85);
-    --muted:        rgba(60,60,67,0.60);  /* secondaryLabel */
-    --muted-2:      rgba(60,60,67,0.30);  /* tertiaryLabel */
-    --accent:       #007aff;   /* systemBlue */
-    --header-bg:    rgba(242,242,247,0.78);
-    --modal-bg:     rgba(0,0,0,0.32);
-    --shadow:       0 1px 3px rgba(0,0,0,0.05), 0 8px 24px rgba(0,0,0,0.04);
-    --good:         #34c759;   /* systemGreen */
-    --mod:          #ffcc00;   /* systemYellow */
-    --usg:          #ff9500;   /* systemOrange */
-    --bad:          #ff3b30;   /* systemRed */
-    --vbad:         #af52de;   /* systemPurple */
-    --hazard:       #8e0b0b;
-  }
-  [data-theme="dark"] {
-    --bg:           #000000;   /* systemBackground (dark) */
-    --surface:      #1c1c1e;   /* secondarySystemBackground */
-    --surface-2:    #2c2c2e;   /* tertiarySystemBackground */
-    --border:       rgba(84,84,88,0.40);
-    --separator:    rgba(84,84,88,0.65);
-    --text:         #ffffff;
-    --text-2:       rgba(235,235,245,0.92);
-    --muted:        rgba(235,235,245,0.60);
-    --muted-2:      rgba(235,235,245,0.30);
-    --accent:       #0a84ff;   /* systemBlue (dark) */
-    --header-bg:    rgba(0,0,0,0.72);
-    --modal-bg:     rgba(0,0,0,0.55);
-    --shadow:       0 1px 0 rgba(255,255,255,0.04) inset, 0 8px 24px rgba(0,0,0,0.30);
-    --good:         #30d158;
-    --mod:          #ffd60a;
-    --usg:          #ff9f0a;
-    --bad:          #ff453a;
-    --vbad:         #bf5af2;
-    --hazard:       #ff6b6b;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) {
-      --bg:           #000000;
-      --surface:      #1c1c1e;
-      --surface-2:    #2c2c2e;
-      --border:       rgba(84,84,88,0.40);
-      --separator:    rgba(84,84,88,0.65);
-      --text:         #ffffff;
-      --text-2:       rgba(235,235,245,0.92);
-      --muted:        rgba(235,235,245,0.60);
-      --muted-2:      rgba(235,235,245,0.30);
-      --accent:       #0a84ff;
-      --header-bg:    rgba(0,0,0,0.72);
-      --modal-bg:     rgba(0,0,0,0.55);
-      --shadow:       0 1px 0 rgba(255,255,255,0.04) inset, 0 8px 24px rgba(0,0,0,0.30);
-      --good:         #30d158;
-      --mod:          #ffd60a;
-      --usg:          #ff9f0a;
-      --bad:          #ff453a;
-      --vbad:         #bf5af2;
-      --hazard:       #ff6b6b;
-    }
-  }
-
-  * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; }
-  body {
-    background: var(--bg);
-    color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro", "Helvetica Neue", system-ui, sans-serif;
-    font-size: 17px;          /* Apple body */
-    line-height: 1.4;
-    letter-spacing: -0.01em;
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
-    min-height: 100vh;
-    transition: background 0.25s ease, color 0.25s ease;
-  }
-
-  /* Sticky translucent header (Apple navigation bar feel) */
-  header {
-    padding: 12px 20px;
-    border-bottom: 1px solid var(--separator);
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 12px;
-    background: var(--header-bg);
-    backdrop-filter: saturate(180%) blur(20px);
-    -webkit-backdrop-filter: saturate(180%) blur(20px);
-    position: sticky;
-    top: 0;
-    z-index: 10;
-  }
-  h1 {
-    margin: 0;
-    font-size: 17px;
-    font-weight: 600;
-    letter-spacing: -0.022em;
-  }
-  .header-left {
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-    flex-wrap: wrap;
-    min-width: 0;
-  }
-  .header-sub {
-    font-size: 13px;
-    color: var(--muted);
-    font-weight: 400;
-    letter-spacing: -0.01em;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .header-right {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-  }
-  .status { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
-  .dot {
-    width: 8px; height: 8px; border-radius: 50%;
-    background: var(--muted-2);
-    transition: background 0.3s;
-  }
-  .dot.live { background: var(--good); box-shadow: 0 0 8px var(--good); }
-  .dot.stale { background: var(--mod); }
-  .dot.error { background: var(--bad); }
-
-  .theme-btn {
-    width: 36px; height: 36px;
-    padding: 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 999px;
-    background: var(--surface-2);
-    border: none;
-    color: var(--text);
-    cursor: pointer;
-    font-size: 16px;
-    line-height: 1;
-    transition: background 0.15s ease, transform 0.15s ease;
-  }
-  .theme-btn:hover { background: var(--border); }
-  .theme-btn:active { transform: scale(0.94); }
-
-  main {
-    padding: 20px;
-    max-width: 1100px;
-    margin: 0 auto;
-  }
-  .section-label {
-    margin: 18px 4px 10px;
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-  }
-  .section-label:first-of-type { margin-top: 4px; }
-
-  /* Toolbar */
-  .toolbar {
-    display: flex;
-    gap: 18px;
-    margin-bottom: 20px;
-    flex-wrap: wrap;
-    align-items: center;
-  }
-  .toolbar-group {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    flex-wrap: wrap;
-  }
-  .toolbar-label {
-    font-size: 13px;
-    color: var(--muted);
-    font-weight: 500;
-  }
-
-  /* Apple-style segmented control */
-  .segmented {
-    display: inline-flex;
-    background: var(--surface-2);
-    border-radius: 9px;
-    padding: 2px;
-    gap: 0;
-  }
-  .segmented button {
-    background: transparent;
-    border: none;
-    color: var(--text);
-    padding: 6px 14px;
-    font-size: 13px;
-    font-weight: 500;
-    border-radius: 7px;
-    cursor: pointer;
-    transition: background 0.18s ease, color 0.18s ease;
-    min-height: 30px;
-    font-family: inherit;
-  }
-  .segmented button.active {
-    background: var(--surface);
-    box-shadow: 0 1px 2px rgba(0,0,0,0.06), 0 0 0 0.5px var(--border);
-  }
-  [data-theme="dark"] .segmented button.active {
-    background: rgba(118,118,128,0.36);
-    box-shadow: none;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) .segmented button.active {
-      background: rgba(118,118,128,0.36);
-      box-shadow: none;
-    }
-  }
-
-  /* Generic button */
-  button {
-    background: var(--surface);
-    color: var(--text);
-    border: 1px solid var(--border);
-    padding: 9px 16px;
-    border-radius: 10px;
-    font-size: 15px;
-    font-weight: 500;
-    cursor: pointer;
-    font-family: inherit;
-    transition: all 0.15s ease;
-    min-height: 36px;
-    letter-spacing: -0.01em;
-  }
-  button:hover:not(:disabled) { background: var(--surface-2); }
-  button:active:not(:disabled) { transform: scale(0.98); }
-  button.primary {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: #fff;
-  }
-  button.primary:hover:not(:disabled) { filter: brightness(0.95); background: var(--accent); }
-  button:disabled { opacity: 0.4; cursor: not-allowed; }
-
-  /* Native-feel select */
-  select {
-    background: var(--surface);
-    color: var(--text);
-    border: 1px solid var(--border);
-    padding: 8px 32px 8px 14px;
-    border-radius: 10px;
-    font-size: 15px;
-    font-family: inherit;
-    cursor: pointer;
-    appearance: none;
-    -webkit-appearance: none;
-    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'><path fill='gray' d='M0 0l5 6 5-6z'/></svg>");
-    background-repeat: no-repeat;
-    background-position: right 10px center;
-    min-height: 36px;
-    transition: background-color 0.15s ease;
-  }
-  select:hover { background-color: var(--surface-2); }
-
-  /* Cards grid */
-  .grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-    gap: 12px;
-    margin-bottom: 8px;
-  }
-  .card {
-    background: var(--surface);
-    border-radius: 14px;
-    padding: 16px;
-    position: relative;
-    overflow: hidden;
-    box-shadow: var(--shadow);
-    border: 1px solid var(--border);
-  }
-  .card .label {
-    font-size: 13px;
-    color: var(--muted);
-    margin-bottom: 6px;
-    font-weight: 500;
-    letter-spacing: -0.01em;
-  }
-  .card .value {
-    font-size: 30px;
-    font-weight: 600;
-    line-height: 1.05;
-    letter-spacing: -0.025em;
-  }
-  .card .unit {
-    font-size: 13px;
-    color: var(--muted);
-    margin-left: 4px;
-    font-weight: 400;
-  }
-  .card .badge {
-    display: inline-block;
-    margin-top: 10px;
-    padding: 3px 10px;
-    border-radius: 999px;
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: -0.01em;
-  }
-  .card .stripe {
-    position: absolute;
-    left: 0; top: 0; bottom: 0;
-    width: 4px;
-    border-radius: 4px 0 0 4px;
-  }
-
-  .badge.good   { background: color-mix(in srgb, var(--good) 18%, transparent); color: var(--good); }
-  .badge.mod    { background: color-mix(in srgb, var(--mod) 22%, transparent); color: var(--usg); }
-  .badge.usg    { background: color-mix(in srgb, var(--usg) 18%, transparent); color: var(--usg); }
-  .badge.bad    { background: color-mix(in srgb, var(--bad) 18%, transparent); color: var(--bad); }
-  .badge.vbad   { background: color-mix(in srgb, var(--vbad) 18%, transparent); color: var(--vbad); }
-  .badge.hazard { background: color-mix(in srgb, var(--hazard) 22%, transparent); color: var(--hazard); }
-  .stripe.good   { background: var(--good); }
-  .stripe.mod    { background: var(--mod); }
-  .stripe.usg    { background: var(--usg); }
-  .stripe.bad    { background: var(--bad); }
-  .stripe.vbad   { background: var(--vbad); }
-  .stripe.hazard { background: var(--hazard); }
-
-  /* Current AQI brief — the decision-oriented view comes before raw readings */
-  .aqi-brief {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 18px;
-    box-shadow: var(--shadow);
-    display: grid;
-    grid-template-columns: minmax(190px, 0.72fr) minmax(0, 1.28fr);
-    overflow: hidden;
-    margin-bottom: 22px;
-  }
-  .aqi-score {
-    background: color-mix(in srgb, var(--aqi-color, var(--accent)) 13%, var(--surface));
-    border-right: 1px solid var(--border);
-    padding: 24px;
-  }
-  .aqi-metrics {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
-    margin-top: 12px;
-  }
-  .aqi-metric {
-    min-width: 0;
-    padding: 12px;
-    border: 1px solid color-mix(in srgb, var(--aqi-color, var(--border)) 32%, var(--border));
-    border-radius: 12px;
-    background: color-mix(in srgb, var(--surface) 82%, transparent);
-  }
-  .aqi-metric-label { color: var(--muted); font-size: 11px; font-weight: 650; letter-spacing: 0.055em; text-transform: uppercase; }
-  .aqi-metric-value { font-size: 30px; font-weight: 700; letter-spacing: -0.045em; line-height: 1.05; margin-top: 4px; }
-  .aqi-metric-status { color: var(--text-2); font-size: 12px; font-weight: 600; line-height: 1.25; margin-top: 5px; }
-  .aqi-eyebrow, .driver-kicker {
-    color: var(--muted);
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-  }
-  .aqi-number {
-    color: var(--aqi-color, var(--text));
-    font-size: clamp(64px, 11vw, 104px);
-    font-weight: 700;
-    letter-spacing: -0.07em;
-    line-height: 0.9;
-    margin: 12px 0 10px -5px;
-  }
-  .aqi-status {
-    color: var(--aqi-color, var(--text));
-    font-size: 20px;
-    font-weight: 650;
-    letter-spacing: -0.025em;
-  }
-  .aqi-scale { color: var(--muted); font-size: 13px; margin-top: 6px; }
-  .aqi-context { padding: 24px; }
-  .aqi-context h2 { margin: 5px 0 8px; font-size: 22px; line-height: 1.18; letter-spacing: -0.03em; }
-  .aqi-context p { color: var(--text-2); font-size: 15px; line-height: 1.5; margin: 0; }
-  .aqi-context .health-note { margin-top: 16px; }
-  .aqi-context .health-note strong { color: var(--text); }
-  .health-impact-title { color: var(--text); font-size: 15px; font-weight: 700; margin: 16px 0 4px; }
-  .health-action { color: var(--text-2); font-size: 14px; line-height: 1.45; margin-top: 8px; }
-  .exposure-illustration { border-left: 3px solid var(--aqi-color, var(--accent)); margin-top: 16px; padding: 2px 0 2px 13px; }
-  .exposure-illustration-title { color: var(--text); font-size: 13px; font-weight: 700; }
-  .exposure-illustration p { color: var(--text-2); font-size: 14px; margin-top: 4px; }
-  .exposure-illustration .exposure-caveat { color: var(--muted); font-size: 12px; line-height: 1.4; margin-top: 7px; }
-  .aqi-method { border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; line-height: 1.45; margin-top: 16px; padding-top: 12px; }
-  .purifier-value.comparison-status { font-size: 25px; line-height: 1.2; }
-  .overnight-table-wrap { overflow-x: auto; margin-top: 12px; }
-  .overnight-table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left; }
-  .overnight-table th, .overnight-table td { padding: 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
-  .chart-wrap details { margin-top: 18px; }
-  .chart-wrap summary { cursor: pointer; padding: 10px 0; }
-  .driver-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .driver-card { min-height: 145px; }
-  .driver-card.primary-driver { box-shadow: 0 0 0 1px var(--aqi-color, var(--accent)), var(--shadow); }
-  .aqi-score .driver-grid { grid-template-columns: 1fr; margin: 16px 0 0; }
-  .aqi-score .driver-card { min-height: 0; padding: 14px; }
-  .aqi-score .driver-value { font-size: 26px; }
-  .aqi-score .driver-aqi { font-size: 12px; }
-  .driver-value { font-size: 30px; font-weight: 650; letter-spacing: -0.035em; line-height: 1.05; margin-top: 8px; }
-  .driver-unit { color: var(--muted); font-size: 13px; font-weight: 400; margin-left: 3px; }
-  .driver-aqi { color: var(--text-2); font-size: 14px; margin-top: 10px; }
-  .driver-flag { color: var(--aqi-color, var(--accent)); font-size: 12px; font-weight: 650; margin-top: 10px; }
-  .additional-grid { grid-template-columns: minmax(160px, 0.34fr); }
-
-  /* Charts */
-  .chart-wrap {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    padding: 18px;
-    margin-bottom: 14px;
-    box-shadow: var(--shadow);
-  }
-  .chart-wrap h2 {
-    margin: 0 0 14px;
-    font-size: 15px;
-    font-weight: 600;
-    color: var(--text);
-    letter-spacing: -0.015em;
-  }
-  .chart-canvas {
-    position: relative;
-    height: 280px;
-    width: 100%;
-  }
-  .chart-intro {
-    color: var(--muted);
-    font-size: 13px;
-    line-height: 1.45;
-    margin: -5px 0 16px;
-    max-width: 760px;
-  }
-  .purifier-brief {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    box-shadow: var(--shadow);
-    margin: 26px 0 14px;
-    overflow: hidden;
-  }
-  .purifier-heading {
-    align-items: baseline;
-    border-bottom: 1px solid var(--border);
-    display: flex;
-    gap: 12px;
-    justify-content: space-between;
-    padding: 18px 18px 14px;
-  }
-  .purifier-heading h2 {
-    font-size: 17px;
-    letter-spacing: -0.02em;
-    margin: 3px 0 0;
-  }
-  .purifier-actions {
-    align-items: center;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-    justify-content: flex-end;
-  }
-  .clearance-window button { padding-inline: 10px; }
-  .purifier-kicker {
-    color: var(--muted);
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.07em;
-    text-transform: uppercase;
-  }
-  .purifier-metrics {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .purifier-metric {
-    min-width: 0;
-    padding: 18px;
-  }
-  .purifier-metric + .purifier-metric { border-left: 1px solid var(--border); }
-  .purifier-label {
-    color: var(--muted);
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.055em;
-    text-transform: uppercase;
-  }
-  .purifier-value {
-    font-size: clamp(24px, 3.5vw, 34px);
-    font-weight: 700;
-    letter-spacing: -0.045em;
-    line-height: 1.05;
-    margin-top: 7px;
-  }
-  .purifier-detail {
-    color: var(--text-2);
-    font-size: 12px;
-    line-height: 1.4;
-    margin-top: 6px;
-  }
-  .purifier-note {
-    background: color-mix(in srgb, var(--accent) 8%, var(--surface));
-    border-top: 1px solid var(--border);
-    color: var(--text-2);
-    font-size: 13px;
-    line-height: 1.5;
-    padding: 14px 18px;
-  }
-  .meta {
-    display: flex;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 8px;
-    font-size: 13px;
-    color: var(--muted);
-    margin-top: 12px;
-    padding: 0 4px;
-  }
-  .empty {
-    text-align: center;
-    padding: 40px 20px;
-    color: var(--muted);
-  }
-
-  /* Modal — Apple sheet feel */
-  .modal-bg {
-    display: none;
-    position: fixed;
-    inset: 0;
-    background: var(--modal-bg);
-    backdrop-filter: blur(4px);
-    -webkit-backdrop-filter: blur(4px);
-    z-index: 100;
-    align-items: center;
-    justify-content: center;
-    padding: 20px;
-  }
-  .modal-bg.show { display: flex; }
-  .modal {
-    background: var(--surface);
-    border-radius: 16px;
-    padding: 22px;
-    max-width: 380px;
-    width: 100%;
-    box-shadow: 0 20px 50px rgba(0,0,0,0.30);
-    border: 1px solid var(--border);
-  }
-  .modal h3 {
-    margin: 0 0 8px;
-    font-size: 17px;
-    font-weight: 600;
-    letter-spacing: -0.022em;
-  }
-  .modal p {
-    margin: 0 0 18px;
-    color: var(--text-2);
-    font-size: 15px;
-    line-height: 1.45;
-  }
-  .modal-actions {
-    display: flex;
-    gap: 10px;
-    justify-content: flex-end;
-  }
-  .modal input {
-    width: 100%;
-    padding: 10px 14px;
-    background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    color: var(--text);
-    font-family: inherit;
-    font-size: 15px;
-    margin-bottom: 12px;
-    transition: border-color 0.15s ease;
-  }
-  .modal input:focus {
-    outline: none;
-    border-color: var(--accent);
-  }
-
-  /* Toast */
-  .toast {
-    position: fixed;
-    bottom: 24px;
-    left: 50%;
-    transform: translateX(-50%);
-    background: var(--surface);
-    color: var(--text);
-    border: 1px solid var(--border);
-    padding: 11px 18px;
-    border-radius: 12px;
-    font-size: 14px;
-    font-weight: 500;
-    box-shadow: 0 10px 30px rgba(0,0,0,0.18);
-    z-index: 200;
-    transition: opacity 0.3s ease, transform 0.3s ease;
-  }
-  .toast.hidden { opacity: 0; transform: translate(-50%, 8px); pointer-events: none; }
-
-  @media (max-width: 480px) {
-    body { font-size: 16px; }
-    .card .value { font-size: 24px; }
-    .chart-canvas { height: 220px; }
-    main { padding: 14px; }
-    .toolbar { gap: 14px; }
-    .segmented button { padding: 6px 11px; font-size: 13px; }
-    .aqi-score, .aqi-context { padding: 20px; }
-    .aqi-context h2 { font-size: 20px; }
-    .aqi-metrics { grid-template-columns: 1fr; }
-    .purifier-heading { align-items: flex-start; flex-direction: column; gap: 8px; }
-    .purifier-actions { align-items: flex-start; flex-direction: column; }
-    .purifier-metrics { grid-template-columns: 1fr; }
-    .purifier-metric + .purifier-metric { border-left: 0; border-top: 1px solid var(--border); }
-  }
-
-  @media (max-width: 680px) {
-    .aqi-brief { grid-template-columns: 1fr; }
-    .aqi-score { border-bottom: 1px solid var(--border); border-right: none; }
-    .driver-grid { grid-template-columns: 1fr; }
-    .additional-grid { grid-template-columns: 1fr; }
-  }
-
-  /* Deep sleep toggle — Apple-style pill switch */
-  .ds-toggle { display: inline-flex; align-items: center; cursor: pointer; }
-  .ds-toggle input { position: absolute; opacity: 0; width: 0; height: 0; }
-  .ds-track {
-    position: relative; width: 44px; height: 26px;
-    background: var(--surface-2); border-radius: 13px;
-    transition: background .2s;
-  }
-  .ds-toggle input:checked + .ds-track { background: var(--accent); }
-  .ds-thumb {
-    position: absolute; top: 3px; left: 3px;
-    width: 20px; height: 20px; border-radius: 50%;
-    background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3);
-    transition: transform .2s;
-  }
-  .ds-toggle input:checked + .ds-track .ds-thumb { transform: translateX(18px); }
-  .ds-toggle input:disabled + .ds-track { opacity: .4; cursor: default; }
-</style>
+<link rel="stylesheet" href="/assets/taste/system.css" />
+<link rel="stylesheet" href="/assets/taste/ui/cards.css" />
+<link rel="stylesheet" href="/assets/taste/motion/motion.css" />
+<link rel="stylesheet" href="/assets/taste/layout/layout.css" />
+<link rel="stylesheet" href="/assets/dashboard.css" />
+<script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
+<script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
+<link rel="modulepreload" href="/assets/taste/moments/moments.js" />
+<link rel="modulepreload" href="/assets/taste/moments/lib.js" />
+<link rel="modulepreload" href="/assets/taste/moments/cursor-spotlight/moment.js" />
 </head>
 <body>
-<header>
+<!-- Review design: software; cool-white-slate, Gabarito/Figtree; centred live UI;
+     tonal controls; cursor-spotlight on the hero ground. Application controls and
+     evidence disclosures are retained instead of a marketing close or signup. -->
+<header class="nav nav--centre">
+ <div class="wrap nav__bar">
+  <a class="skip-link" href="#top">Skip to content</a>
   <div class="header-left">
-    <h1>Kohli Home AQI</h1>
+    <a class="home-name" href="#top">Kohli <span>Home AQI</span></a>
     <span class="header-sub" id="headerSub">—</span>
   </div>
+  <nav class="dashboard-nav" aria-label="Dashboard sections">
+    <a href="#top">Overview</a><a href="#concentration">History</a><a href="#overnight">Purifier</a>
+  </nav>
   <div class="header-right">
     <div class="status">
       <span class="dot" id="statusDot"></span>
       <span id="statusText">Loading…</span>
     </div>
-    <button class="theme-btn" id="themeBtn" aria-label="Toggle theme" title="Toggle theme">
+    <button class="btn btn--secondary theme-btn" id="themeBtn" aria-label="Toggle theme" title="Toggle theme">
       <span id="themeIcon">◐</span>
     </button>
   </div>
+ </div>
 </header>
 
-<main>
+<main id="top">
+ <section class="hero hero--centred dashboard-overview" data-enter aria-labelledby="overviewTitle">
+  <div class="wrap">
+   <h1 id="overviewTitle" class="visually-hidden">Kohli Home AQI</h1>
+   <div class="frame hero__window" data-moment="cursor-spotlight" data-moment-opts='{"grid":false,"radius":420}'>
+   <div class="app-frame">
+    <div class="app-bar"><span>Indoor air · current reading</span><a class="btn btn--secondary" href="#overnight">See overnight performance</a></div>
+    <div class="aqi-brief" id="aqiSummary" aria-live="polite" aria-label="Current air quality summary">
+     <div class="aqi-score"><div class="aqi-eyebrow">Current AQI</div><div class="aqi-number">—</div><div class="aqi-status">Waiting for a reading</div></div>
+     <div class="aqi-context"><div class="context-title">Connecting to your sensor</div><p>Readings refresh every 15 seconds.</p></div>
+    </div>
+    <div class="additional-reading" id="pmCards"></div>
+   </div>
+   </div>
+  </div>
+ </section>
+ <section class="section" id="concentration" aria-labelledby="historyTitle" style="--h:1">
+  <div class="wrap">
+   <div class="section-head"><div><span class="section-index">01 / Indoor history</span><h2 id="historyTitle">The air through the day</h2></div><p>Concentration in µg/m³.<br>Compare PM1.0, PM2.5 and PM10 over time.</p></div>
   <div class="toolbar">
     <div class="toolbar-group">
       <span class="toolbar-label">Range</span>
       <div class="segmented" id="rangeBtns" role="group" aria-label="Time range">
-        <button data-hours="1">1h</button>
-        <button data-hours="6">6h</button>
-        <button data-hours="24" class="active">24h</button>
-        <button data-hours="72">3d</button>
-        <button data-hours="" title="Plot all retained readings">All</button>
+        <button class="btn" data-hours="1" aria-pressed="false">1h</button>
+        <button class="btn" data-hours="6" aria-pressed="false">6h</button>
+        <button data-hours="24" class="btn active" aria-pressed="true">24h</button>
+        <button class="btn" data-hours="72" aria-pressed="false">3d</button>
+        <button class="btn" data-hours="" aria-pressed="false" title="Plot all retained readings">All</button>
       </div>
     </div>
     <div class="toolbar-group">
-      <span class="toolbar-label">Sample interval</span>
+      <label class="toolbar-label" for="intervalSelect">Sample interval</label>
       <select id="intervalSelect">
         <option value="30">30 s</option>
         <option value="60">1 min</option>
@@ -701,7 +95,7 @@
       </select>
     </div>
     <div class="toolbar-group">
-      <span class="toolbar-label">Deep sleep</span>
+      <label class="toolbar-label" for="deepSleepCheck">Deep sleep</label>
       <label class="ds-toggle" title="Enable ESP32 deep sleep between readings to extend sensor life">
         <input type="checkbox" id="deepSleepCheck" />
         <span class="ds-track"><span class="ds-thumb"></span></span>
@@ -709,32 +103,20 @@
     </div>
   </div>
 
-  <section class="aqi-brief" id="aqiSummary" aria-live="polite" aria-label="Current air quality summary">
-    <div class="aqi-score">
-      <div class="aqi-eyebrow">Current AQI</div>
-      <div class="aqi-number">—</div>
-      <div class="aqi-status">Waiting for a reading</div>
-    </div>
-    <div class="aqi-context">
-      <div class="driver-kicker">What this means</div>
-      <h2>We’ll explain the current air-quality reading here.</h2>
-      <p>Once the sensor reports data, this view will identify the particle level driving the AQI and put the result in context.</p>
-    </div>
-  </section>
-
-  <h2 class="section-label">Additional particle reading</h2>
-  <div class="grid additional-grid" id="pmCards"></div>
-
   <div class="chart-wrap">
-    <h2>PM concentration (µg/m³)</h2>
-    <div class="chart-canvas"><canvas id="pmChart"></canvas></div>
+    <div class="chart-canvas"><canvas id="pmChart" role="img" aria-label="Indoor particle concentration over the selected time range"></canvas></div>
   </div>
+  <div class="meta"><span id="lastSeen">No data yet</span><span id="rowCount"></span></div>
+  </div>
+ </section>
 
-  <section class="purifier-brief" id="purifierPerformance" aria-live="polite" aria-label="PM2.5 purifier performance summary">
+ <section class="section overnight-section" id="overnight" aria-labelledby="purifierTitle" style="--h:1">
+  <div class="wrap">
+  <div class="purifier-brief" id="purifierPerformance" aria-live="polite" aria-label="PM2.5 purifier performance summary">
     <div class="purifier-heading">
       <div>
-        <div class="purifier-kicker">Purifier performance</div>
-        <h2>Overnight PM2.5 performance</h2>
+        <div class="section-index">02 / Closed-door performance</div>
+        <h2 id="purifierTitle">Purifier performance</h2>
       </div>
       <div class="purifier-actions">
         <label>Show nights <select id="overnightRange"><option value="7">Latest 7</option><option value="30">Latest 30</option><option value="all">All history</option></select></label>
@@ -759,28 +141,35 @@
       </div>
     </div>
     <div class="purifier-note" id="clearanceNote">Comparing 11 PM–7 AM each night, when doors are shut and the purifier runs continuously.</div>
-  </section>
-
-  <div class="chart-wrap">
-    <h2>Same hours, different nights</h2>
-    <p class="chart-intro">Each night starts at 100% of its 11:00–11:15 PM median. Lower curves mean greater reduction. Missing periods remain gaps. All times are Asia/Kolkata.</p>
-    <div class="chart-canvas"><canvas id="clearanceChart"></canvas></div>
   </div>
 
   <div class="chart-wrap">
-    <h2>Overnight reduction by date</h2>
+    <h3>Same hours, different nights</h3>
+    <p class="chart-intro">Each night starts at 100% of its 11:00–11:15 PM median. Lower curves mean greater reduction. Missing periods remain gaps. All times are Asia/Kolkata.</p>
+    <div class="chart-canvas"><canvas id="clearanceChart" role="img" aria-label="PM2.5 remaining from 11 PM to 7 AM for each night"></canvas></div>
+  </div>
+  </div>
+ </section>
+
+ <section class="section evidence-section" id="evidence" aria-labelledby="evidenceTitle" style="--h:1">
+  <div class="wrap">
+   <div class="section-head"><div><span class="section-index">03 / Historical evidence</span><h2 id="evidenceTitle">Overnight history</h2></div><p>Track overnight reduction.<br>Check which nights qualify for comparison.</p></div>
+  <div class="chart-wrap">
+    <h3>Overnight reduction by date</h3>
     <p class="chart-intro">11:00–11:15 PM median compared with 6:45–7:00 AM median. Negative values mean PM2.5 rose. The historical reference stays fixed when you change the displayed nights.</p>
-    <div class="chart-canvas"><canvas id="overnightTrendChart"></canvas></div>
+    <div class="chart-canvas"><canvas id="overnightTrendChart" role="img" aria-label="Overnight PM2.5 percentage reduction by date"></canvas></div>
     <details><summary>Night-by-night evidence and exclusions</summary>
       <div class="overnight-table-wrap"><table class="overnight-table"><thead><tr><th>Night starting</th><th>Observed</th><th>Start → end PM2.5</th><th>Reduction</th><th>First observed 50%</th><th>Eligibility</th></tr></thead><tbody id="overnightRows"></tbody></table></div>
     </details>
   </div>
 
-  <div class="meta">
-    <span id="lastSeen">No data yet</span>
-    <span id="rowCount"></span>
   </div>
+ </section>
 </main>
+<footer class="dashboard-footer"><div class="wrap"><div>Kohli Home AQI · Overnight comparisons in IST</div><a class="link" href="#top">Back to overview</a></div></footer>
+<script type="module" src="/assets/taste/system.js"></script>
+<script type="module" src="/assets/taste/motion/motion.js"></script>
+<script type="module" src="/assets/taste/layout/layout.js"></script>
 
 <!-- Confirm interval modal -->
 <div class="modal-bg" id="confirmModal">
@@ -799,8 +188,8 @@
   <div class="modal">
     <h3>Dashboard credentials</h3>
     <p>Required to update interval. Stored only for this session.</p>
-    <input id="authUser" placeholder="Username" autocomplete="username" />
-    <input id="authPass" type="password" placeholder="Password" autocomplete="current-password" />
+    <label for="authUser">Username</label><input id="authUser" autocomplete="username" />
+    <label for="authPass">Password</label><input id="authPass" type="password" autocomplete="current-password" />
     <div class="modal-actions">
       <button id="authCancel">Cancel</button>
       <button id="authOk" class="primary">Save</button>
@@ -1001,7 +390,7 @@ function cardHtml(label, value, unit, cat) {
     const marker = isPrimary ? '<div class="driver-flag">Primary AQI driver</div>' : '';
     const badge = category ? `<span class="badge ${category.key}">${category.label}</span>` : '';
     return `
-      <div class="card driver-card ${isPrimary ? 'primary-driver' : ''}">
+      <div class="card driver-card ${isPrimary ? 'primary-driver' : ''}" style="--particle-color: ${category ? `var(--${category.key})` : 'var(--text)'}">
         ${category ? `<div class="stripe ${category.key}"></div>` : ''}
         <div class="driver-kicker">${name}</div>
         <div class="driver-value">${value ?? '—'}<span class="driver-unit">µg/m³</span></div>
@@ -1052,10 +441,11 @@ function cigaretteEquivalentText(exposure) {
 function renderCards(latest, exposure) {
   const pmCards = $('pmCards');
   const aqiSummary = $('aqiSummary');
+  const methodOpen = aqiSummary.querySelector('.method-details')?.open ?? false;
   if (!latest) {
     aqiSummary.innerHTML = `
       <div class="aqi-score"><div class="aqi-eyebrow">Current AQI</div><div class="aqi-number">—</div><div class="aqi-status">Waiting for a reading</div></div>
-      <div class="aqi-context"><div class="driver-kicker">What this means</div><h2>No air-quality reading yet</h2><p>Power on the ESP32 and wait for the sensor to complete its warm-up.</p></div>
+      <div class="aqi-context"><div class="driver-kicker">What this means</div><div class="context-title">No air-quality reading yet</div><p>Power on the ESP32 and wait for the sensor to complete its warm-up.</p></div>
     `;
     pmCards.innerHTML = '<div class="empty">No readings yet.</div>';
     return;
@@ -1071,14 +461,14 @@ function renderCards(latest, exposure) {
   aqiSummary.style.setProperty('--aqi-color', color);
   aqiSummary.innerHTML = `
       <div class="aqi-score">
-        <div class="aqi-eyebrow">Current AQI · two standards</div>
+        <div class="aqi-eyebrow">Air quality index</div>
         <div class="aqi-metrics">
-          <div class="aqi-metric">
+          <div class="aqi-metric" style="--metric-color: ${us?.key ? `var(--${us.key})` : 'var(--text)'}">
             <div class="aqi-metric-label">US EPA</div>
             <div class="aqi-metric-value">${us?.aqi ?? '—'}</div>
             <div class="aqi-metric-status">${us?.label ?? 'Unavailable'}</div>
           </div>
-          <div class="aqi-metric">
+          <div class="aqi-metric" style="--metric-color: ${india?.key ? `var(--${india.key})` : 'var(--text)'}">
             <div class="aqi-metric-label">India CPCB</div>
             <div class="aqi-metric-value">${india?.aqi ?? '—'}</div>
             <div class="aqi-metric-status">${india?.label ?? 'Unavailable'}</div>
@@ -1091,20 +481,20 @@ function renderCards(latest, exposure) {
         </div>
       </div>
       <div class="aqi-context">
-        <div class="driver-kicker">What is driving it</div>
-        <h2>${driver.name} is the primary driver at ${driver.value ?? '—'} µg/m³.</h2>
+        <div class="driver-kicker">What this means</div>
+        <div class="context-title">${us?.label ?? 'Reading unavailable'}</div>
+        <p class="driver-summary">${driver.name} is driving your AQI at ${driver.value ?? '—'} µg/m³.</p>
         <div class="health-impact-title">Health impact at this level</div>
-        <p class="health-note"><strong>${health.impact}</strong></p>
         <p class="health-action"><strong>Practical step:</strong> ${health.action}</p>
         <div class="exposure-illustration">
           <div class="exposure-illustration-title">PM2.5 exposure illustration</div>
           <p>${cigaretteEquivalentText(exposure)}</p>
           <div class="exposure-caveat">A rough population-level PM2.5 comparison, not an estimate of smoking or of your personal health risk. Uses Berkeley Earth’s 22 µg/m³-per-day rule of thumb.</div>
         </div>
-        <div class="aqi-method"><strong>India CPCB context:</strong> ${indiaHealthImpact(india?.key)} This is a current local measurement, not a personal medical assessment or exposure forecast.</div>
+        <details class="method-details" ${methodOpen ? 'open' : ''}><summary>Health context and methods</summary><p class="health-note">${health.impact}</p><div class="aqi-method"><strong>India CPCB context:</strong> ${indiaHealthImpact(india?.key)} This is a current local measurement, not a personal medical assessment or exposure forecast.</div></details>
       </div>
   `;
-  pmCards.innerHTML = `<div class="card">${cardHtml('PM1.0', pm1, 'µg/m³', pmCategory('pm1', pm1))}</div>`;
+  pmCards.innerHTML = `<span>Additional particle reading</span><span>PM1.0 <strong>${pm1 ?? '—'}</strong> µg/m³</span><span>Not used in AQI calculation</span>`;
 }
 
 function buildLine(label, color) {
@@ -1118,13 +508,14 @@ function buildLine(label, color) {
 }
 
 function themePalette() {
-  const dark = effectiveTheme() === 'dark';
+  const style = getComputedStyle(document.documentElement);
+  const token = name => style.getPropertyValue(name).trim();
   return {
-    tick:    dark ? 'rgba(235,235,245,0.55)' : 'rgba(60,60,67,0.60)',
-    grid:    dark ? 'rgba(84,84,88,0.30)' : 'rgba(60,60,67,0.10)',
-    tipBg:   dark ? '#1c1c1e' : '#ffffff',
-    tipText: dark ? '#ffffff' : '#000000',
-    tipBorder: dark ? 'rgba(84,84,88,0.55)' : 'rgba(60,60,67,0.18)',
+    tick: token('--muted'),
+    grid: token('--border'),
+    tipBg: token('--surface'),
+    tipText: token('--text'),
+    tipBorder: token('--border'),
   };
 }
 function chartOpts(yLabel) {
@@ -1134,7 +525,7 @@ function chartOpts(yLabel) {
     maintainAspectRatio: false,
     interaction: { mode: 'index', intersect: false },
     plugins: {
-      legend: { labels: { color: p.tick, boxWidth: 12, font: { size: 12 } } },
+      legend: { labels: { color: p.tick, boxWidth: 12, font: { size: 13 } } },
       tooltip: {
         backgroundColor: p.tipBg,
         titleColor: p.tipText,
@@ -1172,6 +563,8 @@ function restyleCharts() {
 }
 
 function initCharts() {
+  Chart.defaults.font.family = 'Figtree, sans-serif';
+  Chart.defaults.font.size = 13;
   pmChart = new Chart($('pmChart'), {
     type: 'line',
     data: { datasets: [
@@ -1398,8 +791,12 @@ async function fetchAll() {
 $('rangeBtns').addEventListener('click', (ev) => {
   const btn = ev.target.closest('button');
   if (!btn) return;
-  document.querySelectorAll('#rangeBtns button').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('#rangeBtns button').forEach(b => {
+    b.classList.remove('active');
+    b.setAttribute('aria-pressed', 'false');
+  });
   btn.classList.add('active');
+  btn.setAttribute('aria-pressed', 'true');
   const h = btn.dataset.hours;
   currentHours = h ? parseInt(h, 10) : null;
   fetchAll();
