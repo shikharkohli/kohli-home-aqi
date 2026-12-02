@@ -23,6 +23,8 @@
 <link rel="stylesheet" href="/assets/taste/motion/motion.css" />
 <link rel="stylesheet" href="/assets/taste/layout/layout.css" />
 <link rel="stylesheet" href="/assets/dashboard.css" />
+<link rel="stylesheet" href="/assets/mobile-dashboard.css" />
+<script defer src="/assets/mobile-dashboard.js"></script>
 <script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
 <script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
 <link rel="modulepreload" href="/assets/taste/moments/moments.js" />
@@ -51,7 +53,7 @@
  </div>
 </header>
 
-<main id="top">
+<main id="top" tabindex="-1">
  <section class="hero hero--centred dashboard-overview" data-enter aria-labelledby="overviewTitle">
   <div class="wrap">
    <h1 id="overviewTitle" class="visually-hidden">Kohli Home AQI</h1>
@@ -168,6 +170,11 @@
   </div>
  </section>
 </main>
+<nav class="mobile-tabs" aria-label="Dashboard views" hidden>
+  <button type="button" id="mobileNowTab" data-mobile-view="0" aria-controls="mobileNow" aria-current="page">Now</button>
+  <button type="button" id="mobileHistoryTab" data-mobile-view="1" aria-controls="mobileHistory">History</button>
+  <button type="button" id="mobilePurifierTab" data-mobile-view="2" aria-controls="mobilePurifier">Purifier</button>
+</nav>
 <footer class="dashboard-footer"><div class="wrap"><div>Kohli Home AQI · Overnight comparisons in IST</div><a class="link" href="#top">Back to overview</a></div></footer>
 <script type="module" src="/assets/taste/system.js"></script>
 <script type="module" src="/assets/taste/motion/motion.js"></script>

@@ -1,0 +1,70 @@
+/* Explicitly requested mobile app navigation. Desktop keeps dashboard.css.
+   With JavaScript unavailable, the original vertical document remains usable. */
+.mobile-tabs[hidden] { display: none; }
+[hidden] { display: none !important; }
+html[data-mobile-dashboard] { --mobile-top: 64px; --mobile-bottom: calc(72px + env(safe-area-inset-bottom)); }
+html[data-mobile-dashboard],html[data-mobile-dashboard] body { height: 100dvh; min-height: 0; overflow: hidden; }
+html[data-mobile-dashboard] header.nav { height: var(--mobile-top); }
+html[data-mobile-dashboard] .nav__bar { gap: 16px; }
+html[data-mobile-dashboard] .home-name { font-size: 20px; }
+html[data-mobile-dashboard] .dashboard-nav,
+html[data-mobile-dashboard] .dashboard-footer { display: none; }
+html[data-mobile-dashboard] main#top {
+  position: fixed; top: var(--mobile-top); left: 0; width: 100%;
+  height: calc(100dvh - var(--mobile-top) - var(--mobile-bottom));
+  display: flex; overflow-x: auto; overflow-y: hidden;
+  scroll-snap-type: x mandatory; overscroll-behavior-x: contain;
+  scrollbar-width: none; outline-offset: -3px;
+}
+html[data-mobile-dashboard] main#top::-webkit-scrollbar { display: none; }
+.mobile-page {
+  flex: 0 0 100%; width: 100%; min-width: 0; height: 100%;
+  overflow-y: auto; overflow-x: hidden; scroll-snap-align: start;
+  scroll-snap-stop: always; overscroll-behavior-y: contain;
+  padding: 16px 16px 24px; background: var(--bg);
+}
+.mobile-page > section,
+.mobile-page > .hero:has(details[open]),
+.mobile-page > .evidence-section:has(details[open]) {
+  height: auto; min-height: 0; padding: 0; background: transparent;
+}
+.mobile-page > section > .wrap { width: 100%; height: auto; min-height: 0; display: block; }
+.mobile-page .hero.hero--centred .hero__window { padding: 0; border: 0; border-radius: var(--r-lg); }
+.mobile-page .app-frame { border-radius: var(--r-lg); }
+.mobile-page .app-bar { padding: 12px 16px; }
+.mobile-page .app-bar a { display: none; }
+.mobile-page .reading-freshness { padding-inline: 16px; }
+.mobile-page .aqi-brief,.mobile-page .aqi-score,.mobile-page .aqi-context { min-height: 0; }
+.mobile-page .aqi-score,.mobile-page .aqi-context { padding: 24px 16px; }
+.mobile-page .aqi-score .driver-grid { margin-top: 16px; gap: 16px; }
+.mobile-page .driver-grid .card { padding-top: 16px; }
+.mobile-page .additional-reading { min-height: 0; padding: 16px; gap: 8px; }
+.mobile-page .section-index { display: none; }
+.mobile-page .section-head { display: block; margin-bottom: 24px; }
+.mobile-page .section-head h2,.mobile-page .purifier-heading h2 { font-size: 28px; margin: 8px 0 0; max-width: none; }
+.mobile-page .section-head > p { width: 100%; margin: 12px 0 0; font-size: 14px; }
+.mobile-page .toolbar { margin-bottom: 24px; gap: 16px; }
+.mobile-page .toolbar-group { gap: 8px; }
+.mobile-page .chart-wrap { padding: 24px 16px; }
+.mobile-page .chart-canvas { height: clamp(240px, 40dvh, 340px); touch-action: pan-y pinch-zoom; }
+.mobile-page .chart-intro { margin-bottom: 16px; }
+.mobile-page .purifier-heading { display: block; margin-bottom: 24px; }
+.mobile-page .purifier-actions { justify-content: flex-start; align-items: flex-start; text-align: left; margin-top: 16px; }
+.mobile-page .purifier-metrics { grid-template-columns: 1fr; gap: 24px; }
+.mobile-page .purifier-value { font-size: 32px; }
+.mobile-page .purifier-brief { margin-bottom: 24px; }
+.purifier-views { display: flex; gap: 4px; margin-bottom: 16px; }
+.purifier-views button { flex: 1; min-width: 0; }
+.purifier-views button[aria-pressed="true"] { background: var(--text); color: var(--bg); }
+.mobile-page #evidence .section-head { display: none; }
+.mobile-evidence .overnight-table-wrap { max-height: none; overscroll-behavior-x: contain; }
+.mobile-evidence details { margin: 0; }
+.mobile-tabs {
+  position: fixed; z-index: 20; left: 0; bottom: 0; width: 100%;
+  height: var(--mobile-bottom); padding: 8px 16px calc(8px + env(safe-area-inset-bottom));
+  display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px;
+  border-top: 1px solid var(--border); background: var(--bg);
+}
+.mobile-tabs button { min-height: 44px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--muted); font-size: 16px; font-weight: 500; }
+.mobile-tabs button[aria-current="page"] { background: var(--surface-2); color: var(--text); }
+html[data-mobile-dashboard] .toast { bottom: calc(var(--mobile-bottom) + 16px); width: max-content; max-width: calc(100% - 32px); }
