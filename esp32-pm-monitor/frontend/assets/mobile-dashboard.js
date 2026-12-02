@@ -100,7 +100,7 @@
       ['curves', 'trend', 'evidence', 'reduction'].forEach((view, i) => {
         const option = doc.createElement('option');
         option.value = view;
-        option.textContent = ['Overnight curves', 'Overnight trend', 'Overnight evidence', '350 → 175 trend'][i];
+        option.textContent = ['Overnight curves', 'Overnight trend', 'Overnight evidence', 'Reduction trends'][i];
         selectView.append(option);
       });
       selectView.addEventListener('change', () => showPurifier(selectView.value));

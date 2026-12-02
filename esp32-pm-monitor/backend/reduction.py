@@ -34,7 +34,7 @@ def snapshot(active, status, reason=None):
     return result
 
 
-def consume(state, rows):
+def consume(state, rows, start=START, target=TARGET):
     """Mutate JSON-serializable checkpoint; emit only finalized attempts.
 
     Input is append-only database ID order. Duplicate/non-increasing timestamps
@@ -76,12 +76,12 @@ def consume(state, rows):
         if active is None and state["candidate"]:
             candidate = state["candidate"]
             state["candidate"] = None
-            if value < START:
+            if value < start:
                 active = state["active"] = candidate
         if active:
             active["last_observed_ts"] = ts
             active["resolution_seconds"] = max(active["resolution_seconds"], dt)
-            if value <= TARGET:
+            if value <= target:
                 if active["finish_pending"] is not None:
                     event = snapshot(active, "completed")
                     event["ended_ts"] = active["finish_pending"]
@@ -89,14 +89,14 @@ def consume(state, rows):
                     events.append(event)
                     state["active"] = None
                 else:
-                    active["finish_pending"] = crossing(previous, point, TARGET)
+                    active["finish_pending"] = crossing(previous, point, target)
             else:
                 active["finish_pending"] = None
-        elif previous[1] >= START and value < START:
+        elif previous[1] >= start and value < start:
             state["candidate"] = {
-                "started_ts": crossing(previous, point, START),
+                "started_ts": crossing(previous, point, start),
                 "last_observed_ts": ts, "resolution_seconds": dt,
-                "finish_pending": crossing(previous, point, TARGET) if value <= TARGET else None,
+                "finish_pending": crossing(previous, point, target) if value <= target else None,
             }
         state["previous"] = point
     return events

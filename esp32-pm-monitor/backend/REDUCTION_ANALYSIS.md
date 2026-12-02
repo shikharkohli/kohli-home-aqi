@@ -1,44 +1,44 @@
-# All-hours 350 → 175 analysis, version 1
+# Full-history PM2.5 reduction bands
 
-This supplements the overnight comparison; it measures observed room clearance,
-not filter efficiency or an independently verified replacement threshold.
+The dashboard now compares 100→75, 150→100 and 200→150 µg/m³ independently.
+100→75 is the default. These are fixed concentration reductions, not 50% halving
+measurements. Existing overnight analysis stays unchanged.
 
-- A downward 350 crossing starts a candidate. Two consecutive readings below 350
-  confirm it. Two readings at or below 175 confirm completion. Crossing times use
-  linear interpolation at the first reading. Rebounds do not restart the clock.
-- No overlapping attempts. A historical record already below 350 cannot start an
-  attempt until a later downward crossing is observed.
-- Gaps greater than max(120 seconds, 2.5 × median of preceding ten eligible
-  intervals) interrupt attempts. Intervals over 1800 seconds do not inform cadence.
-  After a cadence change, the estimate must establish itself again. Duplicate or
-  non-increasing timestamps and invalid values are ignored.
-- Missing-data interruptions and still-running attempts remain in the evidence;
-  neither contributes a zero-time point or a completion to the rolling median.
-  The median requires five completed attempts. Sampling resolution is the largest
-  observed interval in an attempt, not a claim of exact timing uncertainty.
+All retained raw readings are processed in ascending ID order, with no date
+filter or frontend 10,000-row cap. Each band independently confirms threshold
+crossings with two readings. Times interpolate the first crossing; rebounds keep
+the clock running; attempts do not overlap within a band. A gap exceeding
+max(120 seconds, 2.5 × preceding 10-interval median) interrupts the attempt.
+Intervals over 1800 seconds do not enter the cadence estimate. Invalid values and
+non-increasing timestamps are ignored. Sampling resolution is the maximum
+observed interval within an attempt, not an exact uncertainty estimate.
 
-`GET /api/reduction-time-summary` uses a read-only repeatable-read transaction.
-It never creates tables, backfills, updates references, or changes device settings.
-`POST /api/reduction-time-sync` processes at most 5000 readings in ascending ID
-order per request. It is a public derived-cache refresh with no user-controlled
-parameters. A nonblocking transaction advisory lock serializes cache writers.
-The frontend requests bounded batches until caught up, displays provisional
-progress, and retries independently of the live AQI fetch.
+Daily medians group completed attempts by their **start date in Asia/Kolkata**.
+Counts for completed, ongoing and interrupted attempts are shown for every day.
+Unfinished attempts never contribute zero values. An interrupted-only day has a
+null median and breaks the chart line. Different bands are never pooled, and days
+remain separate points even if one day has more attempts. Slower clearance is
+observed room performance, not proof of filter failure or a replacement threshold.
 
-`reduction350_state_v1` persists the versioned checkpoint, cadence and open
-candidate/attempt. `reduction350_attempts_v1` persists completed/interrupted
-summaries. Each update commits events and checkpoint atomically. Raw readings and
-config are untouched. After a successful sensor upload, a background task attempts
-100 rows using a separate connection; failure cannot reject the committed reading.
-Preview sensor uploads still go to production, so browser-driven cache refresh is
-also necessary on a preview branch. Existing overnight tables are unaffected.
+`GET /api/reduction-time-summary` is strictly read-only with a repeatable-read
+snapshot. `POST /api/reduction-time-sync` is a public, bounded derived-cache
+refresh with no request parameters. It reads at most 5000 rows once per batch,
+then advances all three detectors and atomically commits the checkpoint/events.
+A nonblocking advisory lock serializes writers. The frontend fetches further
+batches until caught up, shows provisional progress, and polls independently of
+live AQI. The first preview visit initiates full-history backfill. Each successful
+sensor upload also schedules a best-effort 100-row update after the response;
+failure cannot reject an already committed reading.
 
-Only retained raw readings can be backfilled; previously deleted history cannot
-be recovered. Once derived, summaries survive subsequent raw-data retention.
-Tables are intentionally versioned: changing detection rules requires a new
-version and a fresh backfill rather than silently mixing algorithms.
+`reduction_bands_state_v1` and `reduction_bands_attempts_v1` are separate from the
+original `reduction350_*` tables. No old derived tables, raw readings, device
+configuration or overnight references are modified by band analysis. Derived
+summaries survive raw-data retention. Already-deleted raw history cannot be
+recovered. Algorithm changes require a new schema version and fresh backfill.
+The shared detector in `reduction.py` retains its legacy 350→175 defaults for
+compatibility; the current application routes use `reduction_bands.py`.
 
-Run: `/opt/homebrew/bin/python3.11 -m unittest discover -s tests -q`
-and `node --test tests/*.test.cjs`. Persistence tests execute real SQL on an
-in-memory SQLite adapter for PostgreSQL placeholders, advisory locks and catalog
-checks; deployed PostgreSQL connectivity requires the Vercel environment.
+Validation: Python/Node suites include multi-band backfill beyond 10,000 rows,
+resume/idempotence, gaps, band isolation, IST day boundaries and read-only routes.
+SQL persistence tests use SQLite with adapters for PostgreSQL placeholders,
+locks and catalog checks. Hosted PostgreSQL verification requires Vercel access.

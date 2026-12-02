@@ -35,7 +35,7 @@ from urllib.parse import urlparse
 
 import pg8000.dbapi
 from backend.overnight import load_overnight_summary
-from backend.reduction import load_reduction_summary, sync_reductions
+from backend.reduction_bands import load_reduction_summary, sync_reductions
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse

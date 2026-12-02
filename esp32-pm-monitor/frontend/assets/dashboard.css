@@ -288,3 +288,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible,su
 main > #reduction350 { height: auto; min-height: 100svh; }
 
 #reduction350 .chart-intro { color: var(--text-2); }
+
+.reduction-band-control { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 24px; }
+.reduction-band-control label { color: var(--muted); font-size: 14px; }
+.reduction-band-control select { min-height: 44px; padding: 8px 12px; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-sm); }

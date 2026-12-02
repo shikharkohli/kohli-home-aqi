@@ -172,22 +172,26 @@
  </section>
  <section id="reduction350" class="evidence-section" aria-labelledby="reductionTitle">
   <div class="wrap">
-   <div class="section-head"><div><span class="section-index">04 / All-hours performance</span><h2 id="reductionTitle">350 → 175 PM2.5</h2></div><p>The same reduction, across all days.<br>All hours, whether the room is sealed or open.</p></div>
+   <div class="section-head"><div><span class="section-index">04 / All-hours performance</span><h2 id="reductionTitle">PM2.5 reduction trends</h2></div><p>Fixed concentration bands, across all days.<br>All hours, whether the room is sealed or open.</p></div>
    <div class="chart-wrap">
-    <h3>Time to halve PM2.5</h3>
-    <p class="chart-intro">Every confirmed downward crossing of 350 µg/m³ starts an attempt. The clock runs through rebounds until 175 µg/m³ is confirmed.</p>
+    <div class="toolbar-group reduction-band-control"><label for="reductionBand">Band (µg/m³)</label><select id="reductionBand"><option value="100-75">100 → 75</option><option value="150-100">150 → 100</option><option value="200-150">200 → 150</option></select></div>
+    <p class="chart-intro" id="reductionBandIntro">All hours. Each band is compared separately across the full retained history.</p>
     <p id="reductionStatus" role="status" aria-live="polite">Loading retained history…</p>
+    <div class="chart-canvas"><canvas id="reduction350Chart" role="img" aria-label="PM2.5 reduction times and daily medians across all retained history"></canvas></div>
     <div class="purifier-metrics reduction-metrics">
      <div><div class="purifier-label">Latest completed</div><div class="purifier-value" id="reductionLatest">—</div></div>
-     <div><div class="purifier-label">Median of latest 5</div><div class="purifier-value" id="reductionMedian">—</div><p id="reductionMedianNote">Requires 5 completed attempts.</p></div>
+     <div><div class="purifier-label">Latest daily median</div><div class="purifier-value" id="reductionMedian">—</div><p id="reductionMedianNote">No completed day yet.</p></div>
      <div><div class="purifier-label">Attempts</div><p id="reductionCounts">—</p></div>
     </div>
-    <div class="chart-canvas"><canvas id="reduction350Chart" role="img" aria-label="Minutes to reduce PM2.5 from 350 to 175 by attempt date, and latest five-attempt median"></canvas></div>
+
     <p class="chart-intro">Lower times mean faster observed room cleaning. Doors, new pollution and purifier speed also affect these times; this trend alone cannot establish that the HEPA filter needs replacement.</p>
     <details><summary>Attempt details and measurement method</summary>
-     <p>Both thresholds require two consecutive readings. Times use the first crossing, interpolated between adjacent samples. A gap greater than 2.5× the preceding 10-interval median (minimum 2 minutes) interrupts an attempt. Intervals over 30 minutes do not enter that estimate. Sampling resolution limits timing precision.</p>
+     <p>Dots show individual completed attempts; the line shows each day’s median, grouped by the start date in IST. Completion counts accompany each daily median. Different bands are never pooled. Both thresholds require two consecutive readings. Times use the first crossing, interpolated between adjacent samples. A gap greater than 2.5× the preceding 10-interval median (minimum 2 minutes) interrupts an attempt. Intervals over 30 minutes do not enter that estimate. Sampling resolution limits timing precision.</p>
      <p id="reductionCoverage"></p>
-     <div class="overnight-table-wrap"><table class="overnight-table"><thead><tr><th>Started (IST)</th><th>Status</th><th>350 → 175</th><th>Observed duration</th><th>Sampling resolution</th></tr></thead><tbody id="reductionRows"></tbody></table></div>
+     <h3>Daily results (IST)</h3>
+     <div class="overnight-table-wrap"><table class="overnight-table"><thead><tr><th>Start date</th><th>Median time</th><th>Completed</th><th>Ongoing</th><th>Interrupted</th></tr></thead><tbody id="reductionDailyRows"></tbody></table></div>
+     <h3>Individual attempts</h3>
+     <div class="overnight-table-wrap"><table class="overnight-table"><thead><tr><th>Started (IST)</th><th>Status</th><th>Reduction time</th><th>Observed duration</th><th>Sampling resolution</th></tr></thead><tbody id="reductionRows"></tbody></table></div>
     </details>
    </div>
   </div>
