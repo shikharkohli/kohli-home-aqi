@@ -38,7 +38,7 @@ function fixture({ mobile = true, hash = '', reduced = false } = {}) {
   const nav = new Node('nav', 'mobile-tabs');
   nav.hidden = true;
   const sections = [new Node('section', 'dashboard-overview'), new Node('section', '', 'concentration'),
-    new Node('section', '', 'overnight'), new Node('section', '', 'evidence')];
+    new Node('section', '', 'overnight'), new Node('section', '', 'evidence'), new Node('section', '', 'reduction350')];
   sections.forEach(section => section.append(new Node('div', 'wrap')));
   const curves = new Node('div', 'chart-wrap');
   const trend = new Node('div', 'chart-wrap');
@@ -65,7 +65,7 @@ function fixture({ mobile = true, hash = '', reduced = false } = {}) {
   return { doc, main, nav, tabs, sections, curves, trend, details, table, win, media, controller, flush };
 }
 
-test('desktop remains the original four sections without mobile controls', () => {
+test('desktop retains every section without mobile controls', () => {
   const f = fixture({ mobile: false });
   assert.deepEqual(f.main.children, f.sections);
   assert.equal(f.nav.hidden, true);
@@ -147,4 +147,20 @@ test('evidence deep link opens the correct view and chart choice', () => {
   assert.equal(f.controller.active, 2);
   assert.equal(f.details.open, true);
   assert.equal(f.details.parentNode.hidden, false);
+});
+
+ test('new trend dropdown hides overnight panels and restores all sections on desktop', () => {
+  const f = fixture({ hash: '#reduction350' });
+  assert.equal(f.controller.active, 2);
+  assert.equal(f.sections[4].hidden, false);
+  assert.equal(f.sections[2].hidden, true);
+  const select = f.doc.getElementById('purifierView');
+  assert.equal(select.value, 'reduction');
+  assert.equal(select.querySelectorAll('option').length, 4);
+  select.value = 'trend'; select.emit('change');
+  assert.equal(f.sections[4].hidden, true);
+  assert.equal(f.sections[2].hidden, false);
+  f.controller.disable();
+  assert.equal(f.sections[4].hidden, false);
+  assert.deepEqual(f.main.children, f.sections);
 });

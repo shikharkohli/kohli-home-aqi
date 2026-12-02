@@ -35,10 +35,12 @@ from urllib.parse import urlparse
 import pg8000.dbapi
 try:
     from backend.overnight import load_overnight_summary
+    from backend.reduction import load_reduction_summary, sync_reductions
 except ModuleNotFoundError:  # Direct uvicorn app:app from backend/.
     from overnight import load_overnight_summary
+    from reduction import load_reduction_summary, sync_reductions
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel, Field
 
@@ -302,7 +304,7 @@ def health():
 
 
 @app.post("/api/data", status_code=201, dependencies=[Depends(require_api_key)])
-def post_data(reading: Reading):
+def post_data(reading: Reading, background_tasks: BackgroundTasks):
     conn = get_db()
     try:
         cur = conn.cursor()
@@ -336,6 +338,7 @@ def post_data(reading: Reading):
         cur.close()
     finally:
         conn.close()
+    background_tasks.add_task(update_reduction_cache)
     return {
         "status": "ok",
         "interval_sec": int(cfg.get("interval_sec", "30")),
@@ -414,6 +417,39 @@ def get_clearance_summary(hours: Optional[float] = Query(None, gt=0), overnight_
     baseline_values = [event["minutes"] for event in events[:5]]
     baseline = _median(baseline_values) if len(baseline_values) == 5 else None
     return {"events": events, "daily": summaries, "baseline_minutes": baseline}
+
+
+def update_reduction_cache():
+    # Run after the upload response; analysis failure never rejects a reading.
+    conn = None
+    try:
+        conn = get_db()
+        sync_reductions(conn, batch_size=100)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Deferred reduction analysis failed")
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+@app.get("/api/reduction-time-summary")
+def get_reduction_time_summary():
+    conn = get_db()
+    try:
+        return load_reduction_summary(conn)
+    finally:
+        conn.close()
+
+
+@app.post("/api/reduction-time-sync")
+def sync_reduction_time():
+    # Public, bounded derived-cache refresh. No sensor/configuration mutations.
+    conn = get_db()
+    try:
+        return sync_reductions(conn)
+    finally:
+        conn.close()
 
 
 @app.get("/api/overnight-summary")

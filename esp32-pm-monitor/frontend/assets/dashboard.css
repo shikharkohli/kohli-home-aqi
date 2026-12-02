@@ -279,3 +279,12 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible,su
 @media (prefers-reduced-motion:reduce) {
  body, .dot, .ds-track, .ds-thumb { transition: none; }
 }
+
+.reduction-metrics { gap: 24px; padding-block: 24px; margin-bottom: 16px; border-block: 1px solid var(--border); }
+.reduction-metrics p { margin: 12px 0 0; color: var(--muted); }
+#reductionStatus, #reductionCoverage { color: var(--muted); font-size: 14px; }
+#reduction350 .chart-intro { margin-top: 16px; }
+
+main > #reduction350 { height: auto; min-height: 100svh; }
+
+#reduction350 .chart-intro { color: var(--text-2); }

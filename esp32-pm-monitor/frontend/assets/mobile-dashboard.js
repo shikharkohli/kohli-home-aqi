@@ -9,6 +9,8 @@
     const reduced = win.matchMedia('(prefers-reduced-motion: reduce)');
     const sections = [main.querySelector('.dashboard-overview'),
       doc.getElementById('concentration'), doc.getElementById('overnight'), doc.getElementById('evidence')];
+    const reduction = doc.getElementById('reduction350');
+    if (reduction) sections.push(reduction);
     const tabs = [...nav.querySelectorAll('button')];
     const curves = sections[2].querySelector('.chart-wrap');
     const trend = sections[3].querySelector('.chart-wrap');
@@ -20,7 +22,7 @@
 
     function resizeCharts() {
       win.requestAnimationFrame(() => {
-        for (const id of ['pmChart', 'clearanceChart', 'overnightTrendChart']) {
+        for (const id of ['pmChart', 'clearanceChart', 'overnightTrendChart', 'reduction350Chart']) {
           const chart = win.Chart?.getChart(doc.getElementById(id));
           if (chart) { chart.resize(); chart.update('none'); }
         }
@@ -46,26 +48,26 @@
     }
 
     function showPurifier(view) {
-      if (!['curves', 'trend', 'evidence'].includes(view)) return;
+      if (!['curves', 'trend', 'evidence', 'reduction'].includes(view)) return;
       purifierView = view;
       if (!pages.length) return;
       curves.hidden = view !== 'curves';
-      sections[3].hidden = view === 'curves';
+      sections[2].hidden = view === 'reduction';
+      sections[3].hidden = view === 'curves' || view === 'reduction';
+      if (reduction) reduction.hidden = view !== 'reduction';
       trend.hidden = view !== 'trend';
       evidence.hidden = view !== 'evidence';
       if (view === 'evidence') details.open = true;
-      for (const button of switcher.querySelectorAll('button')) {
-        button.setAttribute('aria-pressed', String(button.dataset.purifierView === view));
-      }
+      switcher.querySelector('select').value = view;
       resizeCharts();
     }
 
     function fromHash() {
       const hash = win.location.hash;
       if (hash === '#concentration') return select(1, false);
-      if (hash === '#overnight' || hash === '#evidence' || hash === '#purifier-trend') {
+      if (hash === '#overnight' || hash === '#evidence' || hash === '#purifier-trend' || hash === '#reduction350') {
         select(2, false);
-        showPurifier(hash === '#evidence' ? 'evidence' : hash === '#purifier-trend' ? 'trend' : 'curves');
+        showPurifier(hash === '#reduction350' ? 'reduction' : hash === '#evidence' ? 'evidence' : hash === '#purifier-trend' ? 'trend' : 'curves');
       } else if (hash === '#top') select(0, false);
     }
 
@@ -83,25 +85,27 @@
       });
       pages[0].append(sections[0]);
       pages[1].append(sections[1]);
-      pages[2].append(sections[2], sections[3]);
+      pages[2].append(...sections.slice(2));
       evidence = doc.createElement('div');
       evidence.className = 'chart-wrap mobile-evidence';
       evidence.append(details);
       sections[3].querySelector('.wrap').append(evidence);
       switcher = doc.createElement('div');
-      switcher.className = 'segmented purifier-views';
-      switcher.setAttribute('role', 'group');
-      switcher.setAttribute('aria-label', 'Purifier information');
-      ['curves', 'trend', 'evidence'].forEach((view, i) => {
-        const button = doc.createElement('button');
-        button.type = 'button';
-        button.className = 'btn';
-        button.dataset.purifierView = view;
-        button.textContent = ['Curves', 'Trend', 'Evidence'][i];
-        button.addEventListener('click', () => showPurifier(view));
-        switcher.append(button);
+      switcher.className = 'purifier-views';
+      const label = doc.createElement('label');
+      label.textContent = 'Purifier view';
+      label.setAttribute('for', 'purifierView');
+      const selectView = doc.createElement('select');
+      selectView.id = 'purifierView';
+      ['curves', 'trend', 'evidence', 'reduction'].forEach((view, i) => {
+        const option = doc.createElement('option');
+        option.value = view;
+        option.textContent = ['Overnight curves', 'Overnight trend', 'Overnight evidence', '350 → 175 trend'][i];
+        selectView.append(option);
       });
-      curves.before(switcher);
+      selectView.addEventListener('change', () => showPurifier(selectView.value));
+      switcher.append(label, selectView);
+      pages[2].insertBefore(switcher, sections[2]);
       doc.documentElement.dataset.mobileDashboard = 'true';
       nav.hidden = false;
       pages.forEach((page, i) => { page.scrollTop = positions[i]; });
@@ -114,7 +118,8 @@
     function disable() {
       if (!pages.length) return;
       positions = pages.map(page => page.scrollTop);
-      curves.hidden = trend.hidden = sections[3].hidden = false;
+      curves.hidden = trend.hidden = sections[2].hidden = sections[3].hidden = false;
+      if (reduction) reduction.hidden = false;
       trend.insertBefore(details, detailNext);
       details.open = detailOpen;
       switcher.remove();
@@ -157,6 +162,9 @@
       if (anchor.classList.contains('skip-link')) main.focus({ preventScroll: true });
     });
     win.addEventListener('hashchange', () => { if (pages.length) fromHash(); });
+    win.addEventListener('load', () => {
+      if (pages.length && win.location.hash === '#reduction350') pages[2].scrollTop = 0;
+    });
     win.addEventListener('resize', () => {
       if (pages.length && lastWidth !== main.clientWidth) {
         lastWidth = main.clientWidth;
