@@ -78,7 +78,7 @@
  </section>
  <section class="section" id="concentration" aria-labelledby="historyTitle" style="--h:1">
   <div class="wrap">
-   <div class="section-head"><div><span class="section-index">01 / Indoor history</span><h2 id="historyTitle">The air through the day</h2></div><p>Concentration in µg/m³.<br>Compare PM1.0, PM2.5 and PM10 over time.</p></div>
+   <div class="section-head"><div><span class="section-index">01 / Indoor history</span><h2 id="historyTitle">The air through the day</h2></div><p>Concentration in µg/m³.<br>Compare PM1.0, PM2.5 and PM10 over time. Dotted connections indicate missing readings.</p></div>
   <div class="toolbar">
     <div class="toolbar-group">
       <span class="toolbar-label">Range</span>
@@ -566,14 +566,38 @@ function renderCards(latest, exposure) {
   pmCards.innerHTML = `<span>Additional particle reading</span><span>PM1.0 <strong>${pm1 ?? '—'}</strong> µg/m³</span><span>Not used in AQI calculation</span>`;
 }
 
+// Infer cadence locally so historical 15-minute sampling isn't treated as an
+// outage merely because the device now samples every 30 seconds. Exclude the
+// segment itself from the estimate so an outage cannot explain away its own gap.
+function recordingGapFlags(rows, fallbackSeconds = 30) {
+  const intervals = rows.map((row, i) => i ? row.ts - rows[i - 1].ts : null);
+  const typical = values => median(values.filter(dt => dt > 0 && dt <= 1800));
+  return intervals.map((dt, i) => {
+    if (!i || !(dt > 0)) return false;
+    const before = typical(intervals.slice(Math.max(1, i - 10), i));
+    const after = typical(intervals.slice(i + 1, i + 11));
+    const cadence = Math.max(before || 0, after || 0) || fallbackSeconds || 30;
+    return dt > cadence * 1.5 + 2; // Allow small timestamp/network jitter.
+  });
+}
+
+function recordingGapDash(context, points) {
+  const from = context.p0DataIndex, to = context.p1DataIndex;
+  // spanGaps bridges explicit null PM values too. Keep that bridge dotted.
+  return to > from + 1 || points[to]?.gapBefore ? [2, 5] : [];
+}
+
 function buildLine(label, color) {
-  return {
+  const line = {
     label, data: [], borderColor: color,
     backgroundColor: color + '33',
     borderWidth: 2, tension: 0.3,
+    spanGaps: true, borderCapStyle: 'round',
     pointRadius: 0, pointHoverRadius: 4,
     fill: false,
   };
+  line.segment = { borderDash: context => recordingGapDash(context, line.data) };
+  return line;
 }
 
 function themePalette() {
@@ -773,7 +797,8 @@ function renderOvernightPerformance(summary) {
 
 function updateCharts(rows, summary) {
   const sorted = [...rows].sort((a, b) => a.ts - b.ts);
-  const pt = k => sorted.map(r => ({ x: new Date(r.ts * 1000), y: r[k] }));
+  const gaps = recordingGapFlags(sorted, serverInterval);
+  const pt = k => sorted.map((r, i) => ({ x: new Date(r.ts * 1000), y: r[k], gapBefore: gaps[i] }));
   ['pm1_0_atm', 'pm2_5_atm', 'pm10_atm'].forEach((key, i) => pmChart.data.datasets[i].data = pt(key));
   pmChart.update('none');
   renderOvernightPerformance(summary);
