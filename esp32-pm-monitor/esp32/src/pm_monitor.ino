@@ -40,6 +40,8 @@
  */
 
 #include <Arduino.h>
+#include <esp_system.h>
+#include "diagnostics.h"
 
 // config.h holds your WiFi/server credentials and personal settings.
 // For standalone serial testing it is NOT required — safe defaults below
@@ -280,23 +282,28 @@ bool readPmsFrame(PmsData &out, uint32_t timeoutMs = 6000) {
 
 static void recordPmsFrameResult(bool success) {
     if (success) {
+        pm_diag::sampleSucceeded();
+        if (g_consecutivePmsFailures || g_pmsResetAttempts) pm_diag::note(pm_diag::Event::PmsRecovered);
         g_consecutivePmsFailures = 0;
         g_pmsResetAttempts = 0;
         return;
     }
 
     ++g_consecutivePmsFailures;
+    pm_diag::note(pm_diag::Event::PmsFailed, g_consecutivePmsFailures);
     Serial.printf("[Recovery] consecutive PMS frame failures: %u/%u\n",
                   g_consecutivePmsFailures, MAX_CONSECUTIVE_PMS_FAILURES);
     if (g_consecutivePmsFailures < MAX_CONSECUTIVE_PMS_FAILURES) return;
 
     g_consecutivePmsFailures = 0;
     ++g_pmsResetAttempts;
+    pm_diag::note(pm_diag::Event::PmsReset, g_pmsResetAttempts);
     resetPmsSensor();
     if (g_pmsResetAttempts >= MAX_PMS_RESET_ATTEMPTS) {
         Serial.println("[Recovery] PMS resets exhausted — restarting ESP32");
         Serial.flush();
         delay(100);
+        pm_diag::beforeRestart(g_pmsResetAttempts);
         ESP.restart();
     }
 }
@@ -334,11 +341,19 @@ bool wifiConnect() {
     }
 
     Serial.println("\n[WiFi] Reconnect failed — will retry on the next sample");
+    pm_diag::note(pm_diag::Event::WifiFailed, WIFI_CONNECT_ATTEMPTS);
     return false;
 }
 
 bool postData(const PmsData &d) {
-    if (!wifiConnect()) return false;
+    pm_diag::operationBegin(pm_diag::Stage::Wifi);
+    if (!wifiConnect()) {
+        pm_diag::note(pm_diag::Event::PostFailed, -1000); // Wi-Fi unavailable; no POST attempted.
+        pm_diag::operationEnd();
+        return false;
+    }
+    pm_diag::operationStage(pm_diag::Stage::NetworkState);
+    pm_diag::network(uint8_t(WiFi.status()), int16_t(WiFi.RSSI()));
 
     // ArduinoJson v7: JsonDocument (replaces StaticJsonDocument / DynamicJsonDocument)
     JsonDocument doc;
@@ -365,9 +380,11 @@ bool postData(const PmsData &d) {
     http.setTimeout(HTTP_RESPONSE_TIMEOUT_MS);
     http.addHeader("Content-Type", "application/json");
     http.addHeader("X-API-Key", API_KEY);
+    pm_diag::operationStage(pm_diag::Stage::PostRequest);
     int code = http.POST(body);
 
     if (code == 200 || code == 201) {
+        pm_diag::operationStage(pm_diag::Stage::PostBody);
         JsonDocument resp;
         DeserializationError err = deserializeJson(resp, http.getStream());
         if (!err) {
@@ -384,8 +401,12 @@ bool postData(const PmsData &d) {
                 g_deepSleepEnabled = newDs;
             }
         }
+    } else {
+        pm_diag::note(pm_diag::Event::PostFailed, code);
     }
+    pm_diag::operationStage(pm_diag::Stage::PostClose);
     http.end();
+    pm_diag::operationEnd();
     Serial.printf("[HTTP] POST /api/data → %d  interval=%u s  deep_sleep=%s\n",
                   code, g_intervalSec, g_deepSleepEnabled ? "on" : "off");
     if (code <= 0) {
@@ -395,19 +416,32 @@ bool postData(const PmsData &d) {
 }
 
 void fetchConfig() {
-    if (!wifiConnect()) return;
+    static bool previousFailure = false;
+    pm_diag::operationBegin(pm_diag::Stage::Wifi);
+    if (!wifiConnect()) {
+        previousFailure = true;
+        pm_diag::note(pm_diag::Event::ConfigFailed, -1000);
+        pm_diag::operationEnd();
+        return;
+    }
+    pm_diag::operationStage(pm_diag::Stage::NetworkState);
+    pm_diag::network(uint8_t(WiFi.status()), int16_t(WiFi.RSSI()));
 
     HTTPClient http;
     http.begin(String(SERVER_URL) + "/api/config");
     http.setConnectTimeout(HTTP_CONNECT_TIMEOUT_MS);
     http.setTimeout(HTTP_RESPONSE_TIMEOUT_MS);
     http.addHeader("X-API-Key", API_KEY);
+    pm_diag::operationStage(pm_diag::Stage::ConfigRequest);
     int code = http.GET();
+    bool configOk = false;
 
     if (code == 200) {
+        pm_diag::operationStage(pm_diag::Stage::ConfigBody);
         JsonDocument doc;
         DeserializationError err = deserializeJson(doc, http.getStream());
         if (!err) {
+            configOk = true;
             uint32_t newSec = doc["interval_sec"] | g_intervalSec;
             if (newSec >= 10 && newSec != g_intervalSec) {
                 Serial.printf("[Config] Interval %u → %u s\n", g_intervalSec, newSec);
@@ -422,12 +456,19 @@ void fetchConfig() {
         }
     }
 
+    if (!configOk) pm_diag::note(pm_diag::Event::ConfigFailed, code == 200 ? -1001 : code);
+    else if (previousFailure) pm_diag::note(pm_diag::Event::ConfigRecovered);
+    previousFailure = !configOk;
+    pm_diag::operationStage(pm_diag::Stage::ConfigClose);
     http.end();
+    pm_diag::operationEnd();
     Serial.printf("[HTTP] GET /api/config → %d  interval=%u s\n", code, g_intervalSec);
 }
 
 static void recordPostResult(bool success) {
     if (success) {
+        pm_diag::postSucceeded();
+        if (g_consecutivePostFailures) pm_diag::note(pm_diag::Event::PostRecovered);
         g_consecutivePostFailures = 0;
         return;
     }
@@ -481,6 +522,7 @@ static bool useDeepSleep() {
 static void doDeepSleep() {
     uint64_t sleepUs = (uint64_t)g_intervalSec * 1000000ULL;
     Serial.printf("[Sleep] deep sleep %u s\n", g_intervalSec);
+    pm_diag::beforeSleep();
     Serial.flush();
     sensorOff();
     delay(100);
@@ -494,6 +536,7 @@ void setup() {
     Serial.begin(115200);
     delay(500);  // let USB-serial settle before printing
     Serial.printf("\n\n[Boot] ESP32 PMS%d Monitor\n", SENSOR_MODEL);
+    pm_diag::begin();
 
     // Both PMS5003 and PMS7003 use 9600 baud, 8N1
     initResetPin();
@@ -514,10 +557,25 @@ void setup() {
     Serial.printf("[Mode] Reading every %lu s  (change DEFAULT_INTERVAL_SEC in config.h)\n",
                   (unsigned long)g_intervalSec);
 #else
+    // Event callbacks only enqueue numeric diagnostics; no flash writes or
+    // network queries run inside the Wi-Fi event handler.
+    static bool skipWakeConnection = esp_reset_reason() == ESP_RST_DEEPSLEEP;
+    WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) {
+        if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+            pm_diag::network(uint8_t(WL_DISCONNECTED));
+            pm_diag::note(pm_diag::Event::WifiDisconnected, info.wifi_sta_disconnected.reason);
+        } else if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
+            pm_diag::network(uint8_t(WL_CONNECTED));
+            if (!skipWakeConnection) pm_diag::note(pm_diag::Event::WifiConnected);
+            skipWakeConnection = false;
+        }
+    });
     WiFi.mode(WIFI_STA);
     WiFi.persistent(false);  // avoid flash writes every time a router reconnect is needed
     WiFi.setAutoReconnect(true);
+    pm_diag::operationBegin(pm_diag::Stage::Wifi);
     wifiConnect();
+    pm_diag::operationEnd();
     if (!g_rtcValid) {
         fetchConfig();
         g_rtcValid = true;  // POST /api/data responses piggyback config on success
@@ -526,15 +584,18 @@ void setup() {
         Serial.println("[Network] Upload worker started; sampling is independent of HTTP");
     } else {
         Serial.println("[Network] Upload worker failed to start; uploads disabled");
+        pm_diag::note(pm_diag::Event::WorkerFailed);
     }
     g_lastConfigMs = millis();
 #endif
 
     g_lastSampleMs = millis();
+    pm_diag::loopReady();
 }
 
 // ─── loop ────────────────────────────────────────────────────────────────────
 void loop() {
+    pm_diag::loopHeartbeat();
 #if STANDALONE_MODE
     uint32_t now = millis();
     if (now - g_lastSampleMs >= g_intervalSec * 1000UL) {
@@ -570,10 +631,13 @@ void loop() {
             Serial.printf("[PMS] atm  PM1.0=%-4u  PM2.5=%-4u  PM10=%-4u  µg/m³\n",
                           data.pm1_0_atm, data.pm2_5_atm, data.pm10_atm);
             bool uploaded = postData(data);
+            pm_diag::loopHeartbeat();
             if (!uploaded) {
                 Serial.println("[HTTP] POST failed — retry in 30 s then sleep");
                 delay(30000);
+                pm_diag::loopHeartbeat();
                 uploaded = postData(data);
+                pm_diag::loopHeartbeat();
             }
             recordPostResult(uploaded);
         } else {
