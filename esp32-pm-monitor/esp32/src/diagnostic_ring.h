@@ -12,10 +12,12 @@ enum class Event : uint16_t {
     Boot, WifiDisconnected, WifiConnected, WifiFailed, PostFailed, PostRecovered,
     ConfigFailed, ConfigRecovered, PmsFailed, PmsRecovered, PmsReset, Restart,
     NetworkStalled, NetworkRecovered, LoopStalled, LoopRecovered, WorkerFailed,
+    DnsFailed, TcpFailed, TlsFailed, HttpBeginFailed,
     Count
 };
 enum class Stage : uint8_t { Idle, Wifi, NetworkState, PostRequest, PostBody,
-                              PostClose, ConfigRequest, ConfigBody, ConfigClose };
+                              PostClose, ConfigRequest, ConfigBody, ConfigClose,
+                              Dns, SecureConnect, TcpConnect };
 struct Entry {
     uint32_t magic;
     uint16_t version;

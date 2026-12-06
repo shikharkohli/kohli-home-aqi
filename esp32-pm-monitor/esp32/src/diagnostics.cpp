@@ -52,7 +52,7 @@ const char *name(Event event) {
     static const char *names[] = {"BOOT", "WIFI_DISCONNECTED", "WIFI_CONNECTED", "WIFI_FAILED",
         "POST_FAILED", "POST_RECOVERED", "CONFIG_FAILED", "CONFIG_RECOVERED", "PMS_FAILED",
         "PMS_RECOVERED", "PMS_RESET", "RESTART_REQUESTED", "NETWORK_STALLED", "NETWORK_RECOVERED",
-        "LOOP_STALLED", "LOOP_RECOVERED", "WORKER_FAILED"};
+        "LOOP_STALLED", "LOOP_RECOVERED", "WORKER_FAILED", "DNS_FAILED", "TCP_FAILED", "TLS_FAILED", "HTTP_BEGIN_FAILED"};
     return event < Event::Count ? names[static_cast<size_t>(event)] : "UNKNOWN";
 }
 Entry capture(Event event, int32_t detail) {

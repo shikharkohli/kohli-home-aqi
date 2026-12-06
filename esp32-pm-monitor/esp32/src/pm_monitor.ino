@@ -94,6 +94,8 @@
   #include <HTTPClient.h>
   #include <ArduinoJson.h>   // v7 API: JsonDocument (no size template)
   #include <freertos/queue.h>
+  #include "runtime_config_apply.h"
+  #include "transport_diagnostics.h"
 #endif
 
 // ─── Protocol ────────────────────────────────────────────────────────────────
@@ -345,6 +347,7 @@ bool wifiConnect() {
     return false;
 }
 
+
 bool postData(const PmsData &d) {
     pm_diag::operationBegin(pm_diag::Stage::Wifi);
     if (!wifiConnect()) {
@@ -374,8 +377,17 @@ bool postData(const PmsData &d) {
     String body;
     serializeJson(doc, body);
 
-    HTTPClient http;
-    http.begin(String(SERVER_URL) + "/api/data");
+    const String url = String(SERVER_URL) + "/api/data";
+    pm_transport::SecureClient secure(pm_diag::Stage::PostRequest);
+    pm_transport::PlainClient plain(pm_diag::Stage::PostRequest);
+    WiFiClient &client = url.startsWith("https://") ? static_cast<WiFiClient &>(secure) : static_cast<WiFiClient &>(plain);
+    HTTPClient http; // Destroy HTTPClient before the explicitly owned transport.
+    if (!http.begin(client, url)) {
+        pm_diag::note(pm_diag::Event::HttpBeginFailed, -1002);
+        pm_diag::note(pm_diag::Event::PostFailed, -1002);
+        pm_diag::operationEnd();
+        return false;
+    }
     http.setConnectTimeout(HTTP_CONNECT_TIMEOUT_MS);
     http.setTimeout(HTTP_RESPONSE_TIMEOUT_MS);
     http.addHeader("Content-Type", "application/json");
@@ -388,18 +400,10 @@ bool postData(const PmsData &d) {
         JsonDocument resp;
         DeserializationError err = deserializeJson(resp, http.getStream());
         if (!err) {
-            uint32_t newSec = resp["interval_sec"] | g_intervalSec;
-            if (newSec >= 10 && newSec != g_intervalSec) {
-                Serial.printf("[Config] interval %u → %u s\n", g_intervalSec, newSec);
-                g_intervalSec = newSec;
-            }
-            bool newDs = resp["deep_sleep_enabled"] | g_deepSleepEnabled;
-            if (newDs != g_deepSleepEnabled) {
-                Serial.printf("[Config] deep_sleep %s → %s\n",
-                    g_deepSleepEnabled ? "on" : "off",
-                    newDs ? "on" : "off");
-                g_deepSleepEnabled = newDs;
-            }
+            pm_runtime::applyRemoteConfig(resp.as<JsonVariantConst>(), g_intervalSec, g_deepSleepEnabled);
+        } else {
+            pm_diag::note(pm_diag::Event::ConfigFailed, -1001);
+            Serial.println("[Config] POST response JSON invalid; keeping current settings");
         }
     } else {
         pm_diag::note(pm_diag::Event::PostFailed, code);
@@ -427,8 +431,18 @@ void fetchConfig() {
     pm_diag::operationStage(pm_diag::Stage::NetworkState);
     pm_diag::network(uint8_t(WiFi.status()), int16_t(WiFi.RSSI()));
 
-    HTTPClient http;
-    http.begin(String(SERVER_URL) + "/api/config");
+    const String url = String(SERVER_URL) + "/api/config";
+    pm_transport::SecureClient secure(pm_diag::Stage::ConfigRequest);
+    pm_transport::PlainClient plain(pm_diag::Stage::ConfigRequest);
+    WiFiClient &client = url.startsWith("https://") ? static_cast<WiFiClient &>(secure) : static_cast<WiFiClient &>(plain);
+    HTTPClient http; // Destroy HTTPClient before the explicitly owned transport.
+    if (!http.begin(client, url)) {
+        pm_diag::note(pm_diag::Event::HttpBeginFailed, -1002);
+        pm_diag::note(pm_diag::Event::ConfigFailed, -1002);
+        pm_diag::operationEnd();
+        previousFailure = true;
+        return;
+    }
     http.setConnectTimeout(HTTP_CONNECT_TIMEOUT_MS);
     http.setTimeout(HTTP_RESPONSE_TIMEOUT_MS);
     http.addHeader("X-API-Key", API_KEY);
@@ -442,17 +456,7 @@ void fetchConfig() {
         DeserializationError err = deserializeJson(doc, http.getStream());
         if (!err) {
             configOk = true;
-            uint32_t newSec = doc["interval_sec"] | g_intervalSec;
-            if (newSec >= 10 && newSec != g_intervalSec) {
-                Serial.printf("[Config] Interval %u → %u s\n", g_intervalSec, newSec);
-                g_intervalSec = newSec;
-            }
-            bool newDs = doc["deep_sleep_enabled"] | g_deepSleepEnabled;
-            if (newDs != g_deepSleepEnabled) {
-                Serial.printf("[Config] deep_sleep %s → %s\n",
-                    g_deepSleepEnabled ? "on" : "off", newDs ? "on" : "off");
-                g_deepSleepEnabled = newDs;
-            }
+            pm_runtime::applyRemoteConfig(doc.as<JsonVariantConst>(), g_intervalSec, g_deepSleepEnabled);
         }
     }
 
@@ -462,7 +466,8 @@ void fetchConfig() {
     pm_diag::operationStage(pm_diag::Stage::ConfigClose);
     http.end();
     pm_diag::operationEnd();
-    Serial.printf("[HTTP] GET /api/config → %d  interval=%u s\n", code, g_intervalSec);
+    Serial.printf("[HTTP] GET /api/config → %d  interval=%u s  deep_sleep=%s\n",
+                  code, g_intervalSec, g_deepSleepEnabled ? "on" : "off");
 }
 
 static void recordPostResult(bool success) {
@@ -484,17 +489,44 @@ static void recordPostResult(bool success) {
 // HTTPClient can block in Wi-Fi/TLS code despite its configured timeouts.
 // Keep that risk isolated to this worker: loop() continues to read the PMS
 // sensor and xQueueOverwrite retains the latest reading while an upload stalls.
+static pm_runtime::NetworkModeGate g_networkMode;
+static portMUX_TYPE g_networkModeMux = portMUX_INITIALIZER_UNLOCKED;
+static bool tryWorkerNetwork() {
+    const bool sleepEnabled = g_deepSleepEnabled && g_intervalSec >= 120;
+    portENTER_CRITICAL(&g_networkModeMux);
+    const bool acquired = g_networkMode.workerBegin(sleepEnabled);
+    portEXIT_CRITICAL(&g_networkModeMux);
+    return acquired;
+}
+static void releaseWorkerNetwork() {
+    portENTER_CRITICAL(&g_networkModeMux); g_networkMode.workerEnd(); portEXIT_CRITICAL(&g_networkModeMux);
+}
+static void releaseSleepNetwork() {
+    portENTER_CRITICAL(&g_networkModeMux); g_networkMode.sleepEnd(); portEXIT_CRITICAL(&g_networkModeMux);
+}
+static bool trySleepNetwork() {
+    portENTER_CRITICAL(&g_networkModeMux);
+    const bool acquired = g_networkMode.sleepBegin();
+    portEXIT_CRITICAL(&g_networkModeMux);
+    return acquired;
+}
+
 static void uploadWorker(void *) {
     PmsData data;
     for (;;) {
+        if (!tryWorkerNetwork()) { vTaskDelay(pdMS_TO_TICKS(100)); continue; }
         if (g_configRefreshRequested) {
             g_configRefreshRequested = false;
             fetchConfig();
         }
-        if (xQueueReceive(g_uploadQueue, &data, pdMS_TO_TICKS(250)) == pdTRUE) {
+        // A config response can enable sleep mid-iteration. Hand off without
+        // starting another queued upload in that case.
+        if (!(g_deepSleepEnabled && g_intervalSec >= 120) &&
+            xQueueReceive(g_uploadQueue, &data, pdMS_TO_TICKS(250)) == pdTRUE) {
             bool uploaded = postData(data);
             recordPostResult(uploaded);
         }
+        releaseWorkerNetwork();
     }
 }
 
@@ -622,6 +654,8 @@ void loop() {
     uint32_t now = millis();
 
     if (useDeepSleep()) {
+        if (!trySleepNetwork()) { delay(100); return; }
+        if (g_uploadQueue) xQueueReset(g_uploadQueue); // Use the fresh synchronous reading, not an older queued one.
         Serial.printf("\n[Sample] Reading PMS%d (deep sleep mode)...\n", SENSOR_MODEL);
         drainPmsInput();
         delay(10);
@@ -644,7 +678,12 @@ void loop() {
             recordPmsFrameResult(false);
             Serial.println("[PMS] Read failed — sleeping anyway");
         }
-        doDeepSleep();
+        // A POST response may have disabled sleep or shortened the interval.
+        if (useDeepSleep()) doDeepSleep();
+        else {
+            g_lastSampleMs = g_lastConfigMs = millis();
+            releaseSleepNetwork();
+        }
 
     } else {
         if (now - g_lastConfigMs >= CONFIG_POLL_INTERVAL_MS) {
